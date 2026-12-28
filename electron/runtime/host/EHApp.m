@@ -73,7 +73,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self stopCookieMonitor];
     [_engine setDelegate:nil];
-    for (id<EHEngineDownload> download in [_downloads allValues]) [download setDelegate:nil];
+    for (id<EHEngineDownload> download in [_downloads allValues]) { [download setDelegate:nil]; }
     [_powerBlockers release];
     [_trays release]; [_hotKeys release];
     [_downloads release]; [_downloadInfo release]; [_pausing release]; [_downloadPartitions release];
@@ -103,7 +103,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
         [[NSNotificationCenter defaultCenter] addObserver:self
             selector:@selector(fullScreenStateChanged:) name:name object:nil];
     [_mainProcess emit:@"app.ready" payload:@{}];
-    for (NSString *url in _pendingURLs) [_mainProcess emit:@"app.openUrl" payload:@{@"url": url}];
+    for (NSString *url in _pendingURLs) { [_mainProcess emit:@"app.openUrl" payload:@{@"url": url}]; }
     [_pendingURLs removeAllObjects];
 }
 
@@ -319,8 +319,9 @@ static NSString *refusal(NSString *partition) {
 - (NSString *)refusalOf:(NSDictionary *)uncarried in:(NSString *)kind {
     if (![uncarried count] || ([_acceptor respondsToSelector:@selector(goesOnWithout:)] && [_acceptor goesOnWithout:uncarried])) return nil;
     NSMutableArray *each = [NSMutableArray array];
-    for (NSString *name in [[uncarried allKeys] sortedArrayUsingSelector:@selector(compare:)])
+    for (NSString *name in [[uncarried allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
         [each addObject:[NSString stringWithFormat:@"%@, which is %@", name, uncarried[name]]];
+    }
     return [NSString stringWithFormat:@"This %@ isn't available in this converted app because of: %@", kind, [each componentsJoinedByString:@"; "]];
 }
 
@@ -1187,13 +1188,14 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     // --- share menu ---
     if ([method isEqualToString:@"share.showPicker"]) {
         NSMutableArray *items = [NSMutableArray array];
-        for (NSString *text in payload[@"texts"] ?: @[]) [items addObject:text];
+        for (NSString *text in payload[@"texts"] ?: @[]) { [items addObject:text]; }
         for (NSString *url in payload[@"urls"] ?: @[]) {
             NSURL *parsed = [NSURL URLWithString:url];
             if (parsed) [items addObject:parsed];
         }
-        for (NSString *file in payload[@"filePaths"] ?: @[])
+        for (NSString *file in payload[@"filePaths"] ?: @[]) {
             [items addObject:[NSURL fileURLWithPath:file]];
+        }
         if (![items count]) return [NSNull null];
 
         NSSharingServicePicker *picker =
@@ -1338,10 +1340,11 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         NSMenu *menu = [self buildMenuFromTemplate:template];
         if (EHSwitch("EH_DEBUG")) {
             NSMutableArray *shape = [NSMutableArray array];
-            for (NSDictionary *entry in template)
+            for (NSDictionary *entry in template) {
                 [shape addObject:[NSString stringWithFormat:@"%@(sub=%@)", entry[@"label"],
                     [entry[@"submenu"] isKindOfClass:[NSArray class]] ?
                         @([entry[@"submenu"] count]) : @"none"]];
+            }
             NSLog(@"[host] menu template: %@ -> NSMenu with %ld items",
                   [shape componentsJoinedByString:@", "], (long)[menu numberOfItems]);
         }
@@ -1389,7 +1392,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         }
         if ([what isEqualToString:@"formats"]) {
             NSMutableArray *formats = [NSMutableArray array];
-            for (NSString *type in [board types]) [formats addObject:type];
+            for (NSString *type in [board types]) { [formats addObject:type]; }
             return formats;
         }
         if ([what isEqualToString:@"custom"])
@@ -1418,7 +1421,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
             [board setString:data[@"bookmark"] forType:@"public.url"];
         NSDictionary *custom = data[@"custom"];
         if ([custom isKindOfClass:[NSDictionary class]]) {
-            for (NSString *format in custom) [board setString:custom[format] forType:format];
+            for (NSString *format in custom) { [board setString:custom[format] forType:format]; }
         }
         return [NSNull null];
     }
@@ -1624,7 +1627,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         return [NSNull null];
     }
     if ([method isEqualToString:@"globalShortcut.unregisterAll"]) {
-        for (NSNumber *key in [_hotKeys allKeys]) [self unregisterHotKeyWithId:[key integerValue]];
+        for (NSNumber *key in [_hotKeys allKeys]) { [self unregisterHotKeyWithId:[key integerValue]]; }
         return [NSNull null];
     }
 
@@ -2408,7 +2411,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
             info[@"resumeFrom"] = attributes[NSFileSize] ?: @0;
             [self updateDownload:key with:@{@"state": @"progressing", @"paused": @YES}];
         }
-        for (EHReply resumed in resumes) [self resumeDownload:key reply:resumed];
+        for (EHReply resumed in resumes) { [self resumeDownload:key reply:resumed]; }
     }];
     return YES;
 }
@@ -2613,7 +2616,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     }];
 }
 - (void)stopCookieMonitor {
-    for (NSArray *each in _cookieStores) [each[0] setCookieObserver:nil];
+    for (NSArray *each in _cookieStores) { [each[0] setCookieObserver:nil]; }
     [_cookieStores release]; _cookieStores = nil;
 }
 

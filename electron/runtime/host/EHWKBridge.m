@@ -396,7 +396,7 @@ static NSDictionary *rulesOf(NSString *kind) {
 - (BOOL)hasPreload { return _current && _current->tokens[kPreload]; }
 
 - (void)bury:(EHWKDocument *)document {
-    for (NSString *token in document ? document->origins : nil) [_dead addObject:@[token, document->origins[token]]];
+    for (NSString *token in document ? document->origins : nil) { [_dead addObject:@[token, document->origins[token]]]; }
     while ([_dead count] > kDeadTokens) [_dead removeObjectAtIndex:0];
 }
 
@@ -457,7 +457,7 @@ static NSDictionary *rulesOf(NSString *kind) {
     NSString *said = saidBy(frame);
     BOOL fitsFrame = ![said length] || mayBe(origin, said, _fileBlobs);
     BOOL fits = _current && mayBe(origin, _current->committed, _fileBlobs) && fitsFrame;
-    for (NSString *token in _current ? _current->origins : nil) fits &= [_current->origins[token] isEqual:origin];   // the other world's
+    for (NSString *token in _current ? _current->origins : nil) { fits &= [_current->origins[token] isEqual:origin]; }   // the other world's
     if (!world || ![frame isMainFrame] || !_current || _current->tokens[world] || !fits) {
         NSLog(@"[host] view %ld: a claim was refused%@", (long)_viewId, !fitsFrame && [origin isEqual:@"file://"] && [said hasPrefix:@"blob:"] ? @": no file: page led to this blob: address" : @"");
         return nil;

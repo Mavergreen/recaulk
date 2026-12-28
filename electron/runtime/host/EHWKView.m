@@ -425,7 +425,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
 
 - (void)injectScripts {
     [_controller removeAllUserScripts];
-    for (WKUserScript *script in [_bridge userScriptsForPreloads:_preloadScripts]) [_controller addUserScript:script];
+    for (WKUserScript *script in [_bridge userScriptsForPreloads:_preloadScripts]) { [_controller addUserScript:script]; }
     [_controller addUserScript:[[[WKUserScript alloc] initWithSource:kTellsOfDrops injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO
         inContentWorld:[_bridge privateWorld]] autorelease]];
 }
@@ -479,7 +479,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
 
 // Puts another in the page's place. What the old one completes comes on a later turn, when this one is there and loads.
 - (void)newPage {
-    for (EHWKLoad *load in [[_loads copy] autorelease]) [self end:load error:cancelled()];
+    for (EHWKLoad *load in [[_loads copy] autorelease]) { [self end:load error:cancelled()]; }
     void (^finish)(void) = [self takeOutPage];
     [self makePage];
     NSMutableArray *retired = _retired;
@@ -1633,7 +1633,7 @@ static NSString *const kEvaluate =
 - (void)chooseFiles:(WKOpenPanelParameters *)parameters answer:(void (^)(NSArray *))answer {
     EHWKAnswer once = [self hold:^(NSArray *paths) {
         NSMutableArray *urls = paths ? [NSMutableArray array] : nil;
-        for (NSString *path in paths) [urls addObject:[NSURL fileURLWithPath:path]];
+        for (NSString *path in paths) { [urls addObject:[NSURL fileURLWithPath:path]]; }
         answer(urls);
     }];
     id<EHEngineViewDelegate> delegate = [self heldDelegate];

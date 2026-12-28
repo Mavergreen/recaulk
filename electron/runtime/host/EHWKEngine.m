@@ -49,7 +49,7 @@
 - (NSArray *)stores { return [[_sessions allValues] arrayByAddingObject:_defaultStore]; }
 
 - (void)dealloc {
-    for (EHWKStore *store in [self stores]) [store setEngine:nil];
+    for (EHWKStore *store in [self stores]) { [store setEngine:nil]; }
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_identified release]; [_bundleId release];
     [_defaultStore release]; [_sessions release]; [_said release]; [_setup release];
@@ -145,6 +145,6 @@
 }
 
 - (void)completeSchemeRequest:(NSNumber *)requestId with:(NSDictionary *)response {
-    for (EHWKStore *store in [self stores]) [[store schemes] complete:requestId with:response];
+    for (EHWKStore *store in [self stores]) { [[store schemes] complete:requestId with:response]; }
 }
 @end

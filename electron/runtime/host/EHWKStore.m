@@ -328,7 +328,7 @@ static NSString *const kBehindHTTPOnly = @"The cookie would have overwritten an 
     void (^observer)(NSDictionary *) = [[_observer retain] autorelease];
     NSDictionary *before = [_known autorelease];
     NSMutableDictionary *now = [NSMutableDictionary dictionary];
-    for (NSHTTPCookie *each in cookies) now[keyOf(each)] = described(each);
+    for (NSHTTPCookie *each in cookies) { now[keyOf(each)] = described(each); }
     _known = [now retain];
     if (!before) return;
     NSArray *set = cookie ? keyOf(cookie) : nil;
@@ -394,7 +394,7 @@ static NSString *const kBehindHTTPOnly = @"The cookie would have overwritten an 
             NSUInteger round = _round;
             [self readCookies:^(NSArray *cookies) {
                 NSMutableSet *gone = [NSMutableSet set];
-                for (NSHTTPCookie *cookie in cookies) [gone addObject:keyOf(cookie)];
+                for (NSHTTPCookie *cookie in cookies) { [gone addObject:keyOf(cookie)]; }
                 clear(^{ [self tellOfSetting:nil removing:gone since:round then:^{ next(); completion(); }]; });
             }];
         }];

@@ -237,7 +237,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 // Closes the page and cuts every path back into this object.
 - (void)teardown {
     _closed = YES;             // also a view, which has no window to say so
-    for (id requestId in [_questions allKeys]) [self answer:requestId with:NO];
+    for (id requestId in [_questions allKeys]) { [self answer:requestId with:NO]; }
     [_page close];
     [_window setDelegate:nil];
     if (_dragMonitor) {
@@ -645,8 +645,9 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
         NSMutableURLRequest *rewritten = [[request mutableCopy] autorelease];
         for (NSString *name in [request allHTTPHeaderFields])
             if (!headers[name]) [rewritten setValue:nil forHTTPHeaderField:name];
-        for (NSString *name in headers)
+        for (NSString *name in headers) {
             [rewritten setValue:[headers[name] description] forHTTPHeaderField:name];
+        }
         request = rewritten;
     }
     decision(request);

@@ -164,9 +164,10 @@ static NSDictionary *wholeOf(NSDictionary *creation, NSMutableDictionary *uncarr
 
 static NSString *namesOf(NSDictionary *uncarried) {
     NSMutableArray *each = [NSMutableArray array];
-    for (NSString *name in [[uncarried allKeys] sortedArrayUsingSelector:@selector(compare:)])
+    for (NSString *name in [[uncarried allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
         [each addObject:name == Unnamed ? name : [uncarried[name] length] ? [NSString stringWithFormat:@"%@, which is %@", name, uncarried[name]]
                                                : [name stringByAppendingString:@", which can't be read"]];
+    }
     return [each componentsJoinedByString:@"; "];
 }
 
