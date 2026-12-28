@@ -58,7 +58,19 @@
     operation = 'frame listener';
     window.addEventListener('message', function (e) { if (e.data === 'frame ran') seen.frame = true; });
     add('script', 'script', {src: url(q.http, 'script.js')});
-    add('frame', 'iframe', {src: url(q.http, 'frame.html')});
+    var frame = add('frame', 'iframe', {src: url(q.http, 'frame.html')});
+    var parentLoaded = false;
+    window.addEventListener('load', function () { parentLoaded = true; });
+    Object.defineProperty(seen, 'frameStatus', {
+      enumerable: true, get: function () {
+        var doc = frame.contentDocument;
+        return {
+          src: frame.src, connected: frame.isConnected, parentLoaded: parentLoaded,
+          documentURL: doc && doc.URL, readyState: doc && doc.readyState,
+          entries: performance.getEntriesByName ? performance.getEntriesByName(frame.src).length : null
+        };
+      }
+    });
     add('loopback', 'script', {src: url(q.loop, 'loopback.js')});
     var image = add('image', 'img', {src: url(q.http, 'image.svg')});
     image.addEventListener('load', function () { seen.image = image.naturalWidth > 0; });

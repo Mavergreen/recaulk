@@ -378,7 +378,7 @@ class ServersTest(unittest.TestCase):
             return [(None, None, None, "", ("127.0.0.1", port))]
 
         with redirect_stderr(StringIO()) as log:
-            self.assertEqual(pane_server.control_name(delayed), "p0.recaulk.test")
+            self.assertEqual(pane_server.control_name(delayed), "localhost.")
         self.assertIn("addresses 127.0.0.1", log.getvalue())
         self.assertIn("elapsed", log.getvalue())
 
@@ -397,17 +397,32 @@ class ServersTest(unittest.TestCase):
                                  (["127.0.0.1"], "addresses 127.0.0.1")):
             with redirect_stderr(StringIO()) as log:
                 pane_server.control_name(lookup)
-            self.assertIn("p0.recaulk.test " + message, log.getvalue())
+            self.assertIn("localhost. " + message, log.getvalue())
+
+    def test_ipv6_scope_on_mavericks(self):
+        import pane_server
+        from unittest.mock import patch
+        def lookup(host, port):
+            return [(None, None, None, "", ("127.0.0.1", port)),
+                    (None, None, None, "", ("fe80::1", port, 0, index))]
+        with patch.object(pane_server.socket, "if_nametoindex", return_value=7, create=True):
+            for index in (0, 1, 9):
+                self.assertIsNone(pane_server.control_name(lookup))
+            index = 7
+            self.assertEqual(pane_server.control_name(lookup), "localhost.")
 
     def test_loopback_name(self):
         import pane_server
         def lookup(host, port):
-            self.assertEqual(host, "p0.recaulk.test")
+            self.assertEqual(host, "localhost.")
             return [(None, None, None, "", (ip, port)) for ip in answers]
-        for answers in ([], ["10.0.2.15"], ["127.0.0.1", "::1"]):
+        for answers in ([], ["10.0.2.15"], ["::1"], ["127.0.0.1", "10.0.2.15"],
+                        ["127.0.0.1", "fe80::1%en0"], ["127.0.0.1", "fe80::1"], ["127.0.0.1", "::2"]):
             self.assertIsNone(pane_server.control_name(lookup))
+        answers = ["127.0.0.1", "::1", "fe80::1%lo0"]
+        self.assertEqual(pane_server.control_name(lookup), "localhost.")
         answers = ["127.0.0.1"] * 2
-        self.assertEqual(pane_server.control_name(lookup), "p0.recaulk.test")
+        self.assertEqual(pane_server.control_name(lookup), "localhost.")
         def missing(host, port):
             raise pane_server.socket.gaierror("missing")
         self.assertIsNone(pane_server.control_name(missing))

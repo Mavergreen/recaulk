@@ -3,7 +3,7 @@
 """usage: pane_server.py PAGES STATE [--address 127.0.0.1] [--certificate PEM]
 
 Writes STATE/origins once listening, and logs requests in STATE/hits. The numeric
-address option lets stand-in tests run without the disposable guest's alias.
+address option lets stand-in tests run without a hostname lookup.
 """
 import json
 import os
@@ -29,17 +29,33 @@ def control_name(lookup=socket.getaddrinfo, timeout=15):
     # Run 52299282118 exhausted 3 s. Keep 5 of run_panes.py's 20 s for startup.
     clock = getattr(time, "monotonic", time.time)
     began = clock()
-    name = "p0.recaulk.test"
+    # The trailing dot matters. See tests/electron/stage2.md. The guest
+    # must independently report an insecure context and load the resources.
+    name = "localhost."
     result = []
+
+    def address(sockaddr):
+        # Python 2.7 on 10.9 included %lo0 in the address. Python 3.15
+        # returned a separate scope index. Never accept unscoped fe80::1.
+        if sockaddr[0] == "fe80::1" and len(sockaddr) == 4 and sockaddr[3] and hasattr(socket, "if_nametoindex"):
+            try:
+                if sockaddr[3] == socket.if_nametoindex("lo0"):
+                    return "fe80::1%lo0"
+            except OSError:
+                pass
+        return sockaddr[0]
 
     def resolve():
         try:
-            addresses = set(entry[4][0] for entry in lookup(name, 80))
+            addresses = set(address(entry[4]) for entry in lookup(name, 80))
         except socket.error as error:
             result.append((None, "lookup failed (%s)" % error.errno))
             return
         detail = "addresses " + ", ".join(sorted(addresses)) if addresses else "no addresses"
-        result.append((name if addresses == {"127.0.0.1"} else None, detail))
+        # Mavericks also returned ::1 and the link-local address on lo0.
+        # Require the IPv4 listener and reject anything outside this set.
+        local = "127.0.0.1" in addresses and addresses <= {"127.0.0.1", "::1", "fe80::1%lo0"}
+        result.append((name if local else None, detail))
 
     worker = threading.Thread(target=resolve)
     worker.daemon = True

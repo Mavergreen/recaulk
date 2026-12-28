@@ -10,8 +10,8 @@ const html = fs.readFileSync(path.join(__dirname, 'pages/p0/page.html'), 'utf8')
 const source = html.split('<script>')[1].split('</script>')[0];
 const origin = 'http://p0.recaulk.test:1234';
 async function exercise(failed, interrupt) {
-  let now = 5003, xhr, tick, dom, navigation = [];
-  const elements = [], window = {addEventListener() {}};
+  let now = 5003, xhr, tick, dom, parentLoad, navigation = [], resources = [];
+  const elements = [], window = {addEventListener(name, fn) { if (name === 'load') parentLoad = fn; }};
   const document = {
     readyState: 'loading',
     addEventListener(name, fn) { if (name === 'DOMContentLoaded') dom = fn; },
@@ -28,7 +28,7 @@ async function exercise(failed, interrupt) {
   }
   const run = () => vm.runInNewContext(source, {
     setTimeout: fn => { tick = fn; },
-    document, window, performance: {now: () => now, getEntriesByType: type => type === 'navigation' ? navigation : []},
+    document, window, performance: {now: () => now, getEntriesByName: () => resources, getEntriesByType: type => type === 'navigation' ? navigation : []},
     location: {origin, search: '?http=' + origin + '&loop=http://127.0.0.1:4321&leg=control'},
     XMLHttpRequest: Request,
     fetch: () => failed ? Promise.reject(Error('fetch')) : Promise.resolve({text: () => 'p0 data'}),
@@ -75,6 +75,19 @@ async function exercise(failed, interrupt) {
   assert.strictEqual(seen.startedMs, 5003);
   now += 10;
   const [script, frame, loopback, image] = elements;
+  frame.isConnected = true;
+  frame.contentDocument = {URL: 'about:blank', readyState: 'complete'};
+  document.readyState = 'complete';
+  const status = () => JSON.parse(JSON.stringify(seen)).frameStatus;
+  assert.deepStrictEqual(status(), {src: origin + '/p0/frame.html?leg=control', connected: true,
+    documentURL: 'about:blank', readyState: 'complete', entries: 0, parentLoaded: false});
+  parentLoad();
+  assert.strictEqual(status().parentLoaded, true);
+  assert.strictEqual(seen.timing.frame, null);
+  resources = [{}];
+  frame.contentDocument = null;  // Cross-origin child.
+  assert.strictEqual(status().documentURL, null);
+  assert.strictEqual(status().entries, 1);
   script.onload();
   script.onerror();
   frame.onload();

@@ -86,13 +86,13 @@ can claim mixed-content enforcement from these results.
 
 ### Loopback control for P0
 
-The driver binds every pane server to IPv4 loopback. During the panes
-lane only, the disposable 10.9.5 guest adds a tagged mapping for
-`p0.recaulk.test` to its hosts file. Cleanup removes that entry if it
-is still at the end. If another writer has appended data, cleanup
-reports failure and leaves the file intact. The packet filter stays
-in force. The local server now waits up to 15 seconds for the name to resolve
-exclusively to `127.0.0.1`. Failure leaves the other probes available.
+The driver binds every pane server to IPv4 loopback. Earlier runs through
+52380107844 used a temporary hosts entry for `p0.recaulk.test`. The
+next control uses `localhost.` with the trailing dot. No hosts edit is
+needed. The packet filter stays in force. Lookup must return
+`127.0.0.1` within 15 seconds. The only other accepted answers are
+`::1` and `fe80::1` scoped to `lo0`. Failure leaves the other probes
+available. See the windowless measurements below.
 
 For each setting, the page must report an insecure HTTP context on
 that name and run the control script, frame, fetch and XHR. A request
@@ -305,6 +305,60 @@ pages with each setting, five callbacks arrived without a successful
 load. The frame callback was still missing after eight seconds. The
 reason remains UNVERIFIED. Neither the HTTP replay nor silence from
 the frame counts as evidence of enforcement.
+
+### Windowless P0 comparison on 10.9.5
+
+Local measurements used Aqua WebKit 9625.2.8.11.9.3, nonpersistent
+stores, a fresh view per page and temporary Python servers listening on
+`127.0.0.1`. The guest result for the new name is UNVERIFIED.
+
+```sh
+for py in /usr/bin/python2.7 python3
+do
+    "$py" -c 'import socket; print(set(r[4] for r in socket.getaddrinfo("localhost.",80)))'
+done
+python3 -c 'import socket; print(socket.if_nametoindex("lo0"))'
+```
+
+Both returned IPv4 loopback and `::1`. Python 2.7.5 also returned
+`('fe80::1%lo0', 80, 0, 1)`. Python 3.15.3 returned
+`('fe80::1', 80, 0, 1)` and reported 1 for the loopback interface.
+
+The following commands used local diagnostic drivers outside the
+guest package. They read the P0 page from this tree.
+
+```sh
+/usr/bin/python2.7 -B "$L/run.py" localhost localhost.
+/usr/bin/python2.7 -B "$L/frame.py"
+python3 -Bu "$L/local-tls.py"
+```
+
+HTTP on `localhost` reported a secure context. HTTP on `localhost.`
+reported an insecure context and loaded all six resources in both
+variants. The final comparison recorded these results from the page
+and the request log. Times are milliseconds since the page started
+its checks.
+
+| Page | Setting | Callbacks | Resource requests | Frame timing entries | Observed ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Served HTTPS | plain | 6 | 6 | 1 | 382 |
+| HTTP control | plain | 6 | 6 | 1 | 442 |
+| Simulated HTTPS | plain | 6 | 6 | 1 | 462 |
+| Served HTTPS | plist | 5 | 0 | 0 | 8864 |
+| HTTP control | plist | 6 | 6 | 1 | 360 |
+| Simulated HTTPS | plist | 5 | 0 | 0 | 8714 |
+
+On both plist HTTPS pages, the parent load event fired and the
+connected frame retained its requested URL. Its document was complete
+at `about:blank`. No frame callback arrived. In a separate plain
+comparison, holding the frame response left the parent interactive at
+two seconds. Closing the connection without a response left a completed
+parent and blank frame, but the server recorded the request. That
+request is a failure even if the child stays blank.
+
+The local `judge_p0` replay gave FAIL for plain and INCONCLUSIVE for
+plist. These observations do not explain the older guest stalls or
+authorize enforcement.
 
 ### Facts
 
