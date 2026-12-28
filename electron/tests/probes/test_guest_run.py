@@ -410,6 +410,7 @@ class GuestRunTest(unittest.TestCase):
         for env, want in (({}, 0), ({"PANES_STATUS": "3"}, 1), ({"TERM_PANES": "1"}, 0)):
             code, out, log, _ = self.run_to_status("inputs", "panes", **env)
             self.assertEqual(code, want, out)
+            self.assertIn("added p0.recaulk.test", out)
             self.assertIn("127.0.0.1 p0.recaulk.test", log[self.index(log, "hosts ")])
             with open(hosts) as f:
                 self.assertEqual(f.read(), "127.0.0.1 localhost")
@@ -420,7 +421,8 @@ class GuestRunTest(unittest.TestCase):
         other = os.path.join(self.dir, "other")
         self.write(other, "#!/bin/sh\n")
         for env in ({"GUEST_MARKER": other}, {"TEST_VERSION": "10.10.5"}):
-            _, log, _ = self.run_guest("inputs", "panes", **env)
+            out, log, _ = self.run_guest("inputs", "panes", **env)
+            self.assertIn("skipped p0.recaulk.test", out)
             self.assertEqual(log[self.index(log, "hosts ")], "hosts '127.0.0.1 localhost'")
             self.assertFalse(any(line.startswith("sudo -n " + sys.executable) for line in log))
 

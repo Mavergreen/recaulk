@@ -32,16 +32,24 @@ def control_name(lookup=socket.getaddrinfo, timeout=3):
     def resolve():
         try:
             addresses = set(entry[4][0] for entry in lookup(name, 80))
-        except socket.error:
+        except socket.error as error:
+            result.append((None, "lookup failed (%s)" % error.errno))
             return
-        if addresses == {"127.0.0.1"}:
-            result.append(name)
+        detail = "addresses " + ", ".join(sorted(addresses)) if addresses else "no addresses"
+        result.append((name if addresses == {"127.0.0.1"} else None, detail))
 
     worker = threading.Thread(target=resolve)
     worker.daemon = True
     worker.start()
     worker.join(timeout)
-    return result[0] if result else None
+    if worker.is_alive():
+        answer, detail = None, "timed out after %s s" % timeout
+    elif result:
+        answer, detail = result[0]
+    else:
+        answer, detail = None, "resolver exited without a result"
+    sys.stderr.write("pane_server: %s %s\n" % (name, detail))
+    return answer
 
 
 class Handler(SimpleHTTPRequestHandler):
