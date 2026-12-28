@@ -249,3 +249,13 @@ The supported popup option overrides are show, width, height and title.
 Web preferences are checked separately. The WebKit1 test host retains
 its external-browser path. Actual WebKit child navigation, opener
 visibility and the first preload message remain UNVERIFIED in Run C.
+
+### Diagnosing the P0 control
+
+When the plain HTTP page failed to load, the pane driver now uses spare
+time after the last scheduled probe to retrieve the same HTML directly
+from the two HTTP origins. The log identifies the loopback server as
+`loop` and the server on the guest's other address as `http`. A match
+only establishes that the Python client received the expected page at
+that later time. These requests are outside WebKit's evidence and have
+no effect on its verdict. Results on the guest are UNVERIFIED.

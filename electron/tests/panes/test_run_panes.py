@@ -52,6 +52,8 @@ if plan == "curly":  # as NSJSONSerialization writes it
         raw.write(b'{"status": "incomplete", "reason": "' + text + b'"}\\n')
     getattr(sys.stderr, "buffer", sys.stderr).write(text + b"\\n")
     sys.exit(0)
+if plan == "no-page":
+    line(check="control", value={"loaded": False})
 if plan == "fetch":
     try: from urllib2 import urlopen
     except ImportError: from urllib.request import urlopen
@@ -178,6 +180,19 @@ class RunPanesTest(unittest.TestCase):
         reports, _ = self.drive(["p2a:plain", "p8:plain", "p7:plain"], PANES_BUDGET="60")
         self.assertEqual(["p2a", "p7"], [o["--mode"] for _, o in self.started()])
         self.assertIn("do not fit", reports["p8:plain"]["reason"])
+
+    def test_p0_diagnostic(self):
+        for python in PYTHONS:
+            reports, lines = self.drive(["p0:plain", "p0:plist"], {"p0:plain": "no-page"},
+                                        python=python, PANES_NODE="/nonexistent")
+            self.assertEqual([line for line in lines if line.startswith("panes: P0 HTTP control ")],
+                             ["panes: P0 HTTP control loop: page matched", "panes: P0 HTTP control http: page matched"])
+            last_probe = max(i for i, line in enumerate(lines) if line.startswith("ELECTRON-PANE "))
+            self.assertGreater(lines.index("panes: P0 HTTP control loop: page matched"), last_probe)
+            self.assertEqual(reports["p0:plain"].get("hits", []), [])
+            self.assertEqual(reports["p0:plain"]["checks"]["control"], {"loaded": False})
+            self.assertEqual(reports["p0:plist"].get("hits", []), [])
+            self.assertFalse(any(": PASS" in line for line in lines))
 
     def test_requests_are_reported_with_p0(self):
         reports, _ = self.drive(["p0:plain", "p0:spi"], {"p0:plain": "fetch"})

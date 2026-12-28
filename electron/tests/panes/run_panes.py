@@ -16,6 +16,10 @@ PANES_APPS is where panes.app and panes-plist.app are (beside this file), PANES_
 """
 from __future__ import print_function
 
+try:
+    from http.client import HTTPConnection, HTTPException
+except ImportError:
+    from httplib import HTTPConnection, HTTPException
 import json
 import os
 import shutil
@@ -170,6 +174,25 @@ def read_report(path):
     return checks, status, reason
 
 
+def http_control(origin, page):
+    """Read just the pane server's own page. No proxy, redirects or WebKit."""
+    if not origin:
+        return "no origin"
+    connection = None
+    try:
+        connection = HTTPConnection(origin.split("://", 1)[1], timeout=1)
+        connection.request("GET", "/p0/page.html?leg=diagnostic")
+        response = connection.getresponse()
+        if response.status != 200:
+            return "status %d" % response.status
+        return "page matched" if response.read(len(page) + 1) == page else "different body"
+    except (EnvironmentError, HTTPException, ValueError) as error:
+        return "%s: %s" % (type(error).__name__, error)
+    finally:
+        if connection:
+            connection.close()
+
+
 def run_one(mode, variant, limit, state, origins, apps):
     out, errors = os.path.join(state, "report"), os.path.join(state, "stderr")
     for old in (out, errors):
@@ -276,6 +299,24 @@ def main(arguments):
             sys.stdout.flush()
             name = "%s:%s" % (mode, variant)
             say_crashes(crashes, known, name, 5 if (report["reason"] or "").startswith("crashed") else 0)
+        # After every report, so even a late diagnostic hit is outside the
+        # evidence and no scheduled probe loses its time. Check both servers
+        # without WebKit only if the ordinary HTTP page failed to load.
+        for report in reports:
+            control = report.get("checks", {}).get("control")
+            if (report["mode"] == "p0" and report["variant"] == "plain" and report.get("status") == "ok"
+                    and isinstance(control, dict) and control.get("loaded") is False):
+                if budget - (time.time() - began) <= 10:
+                    say("P0 HTTP control skipped for time")
+                    break
+                try:
+                    with open(os.path.join(HERE, "pages", "p0", "page.html"), "rb") as source:
+                        page = source.read()
+                    for key in ("loop", "http"):
+                        say("P0 HTTP control %s: %s" % (key, http_control(origins.get(key), page)))
+                except EnvironmentError as error:
+                    say("P0 HTTP control unavailable: %s" % error)
+                break
     finally:
         for child in (tls, server, awake):
             stop(child)
