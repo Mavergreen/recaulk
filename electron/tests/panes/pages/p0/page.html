@@ -25,6 +25,17 @@
   Object.defineProperty(seen, 'readyState', {
     enumerable: true, get: function () { return document.readyState; }
   });
+  // Independent of the resource callbacks. An early inline script can run
+  // while the parser is still waiting for the rest of the document.
+  seen.parserTail = false;
+  seen.domReady = false;
+  document.addEventListener('DOMContentLoaded', function () { seen.domReady = true; });
+  Object.defineProperty(seen, 'responseEnd', {
+    enumerable: true, get: function () {
+      var entries = performance.getEntriesByType && performance.getEntriesByType('navigation');
+      return entries && entries.length && typeof entries[0].responseEnd === 'number' ? entries[0].responseEnd : null;
+    }
+  });
   window.p0 = seen;
   seen.setupError = null;
   var operation = 'timer';
@@ -72,4 +83,5 @@
     else throw error;
   }
 })();
-</script></body></html>
+</script>
+<script>window.p0.parserTail = true;</script></body></html>

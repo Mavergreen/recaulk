@@ -10,10 +10,11 @@ const html = fs.readFileSync(path.join(__dirname, 'pages/p0/page.html'), 'utf8')
 const source = html.split('<script>')[1].split('</script>')[0];
 const origin = 'http://p0.recaulk.test:1234';
 async function exercise(failed, interrupt) {
-  let now = 5003, xhr, tick;
+  let now = 5003, xhr, tick, dom, navigation = [];
   const elements = [], window = {addEventListener() {}};
   const document = {
     readyState: 'loading',
+    addEventListener(name, fn) { if (name === 'DOMContentLoaded') dom = fn; },
     createElement: name => {
       if (interrupt === name) throw Error('stopped');
       return {addEventListener() {}};
@@ -27,7 +28,7 @@ async function exercise(failed, interrupt) {
   }
   const run = () => vm.runInNewContext(source, {
     setTimeout: fn => { tick = fn; },
-    document, window, performance: {now: () => now},
+    document, window, performance: {now: () => now, getEntriesByType: type => type === 'navigation' ? navigation : []},
     location: {origin, search: '?http=' + origin + '&loop=http://127.0.0.1:4321&leg=control'},
     XMLHttpRequest: Request,
     fetch: () => failed ? Promise.reject(Error('fetch')) : Promise.resolve({text: () => 'p0 data'}),
@@ -52,6 +53,19 @@ async function exercise(failed, interrupt) {
   if (!failed) launches.push('xhr');
   assert.deepStrictEqual(Array.from(seen.launched), launches);
   assert.strictEqual(seen.turnMs, null);
+  assert.strictEqual(seen.parserTail, false);
+  assert.strictEqual(seen.domReady, false);
+  assert.strictEqual(seen.responseEnd, null);
+  navigation = [{responseEnd: 0}];
+  assert.strictEqual(seen.responseEnd, 0);
+  vm.runInNewContext(html.split('<script>')[2].split('</script>')[0], {window});
+  assert.strictEqual(seen.parserTail, true);
+  assert.strictEqual(seen.domReady, false);
+  navigation[0].responseEnd = 5003.5;
+  assert.strictEqual(JSON.parse(JSON.stringify(seen)).responseEnd, 5003.5);
+  dom();
+  assert.strictEqual(seen.domReady, true);
+  assert.strictEqual(seen.settled, failed ? 1 : 0);
   document.readyState = 'interactive';
   now += 1;
   tick();

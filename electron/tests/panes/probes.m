@@ -14,6 +14,7 @@
 
 static NSString *httpOrigin, *httpsOrigin, *loopOrigin;
 static double paneSeconds;
+static BOOL plainVariant;
 
 static id parsed(id text) {
     if (![text isKindOfClass:[NSString class]]) return [NSNull null];
@@ -147,9 +148,15 @@ static void p0(void) {
                                                encoding:NSUTF8StringEncoding error:NULL];
     // In 52339404059 only the first page (HTTP) had no callbacks. Exchange
     // the two served pages, keeping their URLs, stores and time budgets.
-    for (NSString *leg in @[@"served", @"control", @"simulated"]) {
+    BOOL stalled = NO;
+    for (NSString *leg in @[@"served", @"control", @"simulated", @"httpReplay"]) {
+        // Only after the real measurements. Supply the same HTML at the HTTP
+        // origin without fetching the document. Leave 16 s before the watchdog
+        // for the 3 s poll, its last evaluation, sampling and teardown.
+        BOOL replay = [leg isEqual:@"httpReplay"];
+        if (replay && (!plainVariant || !stalled || paneNow() >= (paneSeconds - 20) * 1000)) continue;
         PlainLoader *loader = [PlainLoader new];
-        NSString *origin = [leg isEqual:@"control"] ? httpOrigin : [leg isEqual:@"served"] ? httpsOrigin
+        NSString *origin = (replay || [leg isEqual:@"control"]) ? httpOrigin : [leg isEqual:@"served"] ? httpsOrigin
                                                                                           : @"https://pane-probe.invalid";
         if (![origin length]) {
             paneCheck(leg, @{@"loaded": @NO, @"why": @"no TLS server"});
@@ -162,14 +169,14 @@ static void p0(void) {
         NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:
             [NSString stringWithFormat:@"%@/p0/page.html?http=%@&loop=%@&leg=%@", origin, httpOrigin, loopOrigin, leg]]];
         double began = paneNow();
-        if (![leg isEqual:@"simulated"]) [view loadRequest:request];
+        if (![leg isEqual:@"simulated"] && !replay) [view loadRequest:request];
         else if (html && [view respondsToSelector:@selector(loadSimulatedRequest:responseHTMLString:)])
             [view loadSimulatedRequest:request responseHTMLString:html];
         // In run 52322622488 the control page was present at the sample with no callbacks yet.
         // Poll for 11 + 8 + 8 seconds. Individual evaluations can overrun the polls.
         // The independent 36-second watchdog still ends a stalled measurement as incomplete.
         __block double firstSeen = -1;
-        paneUntil([leg isEqual:@"control"] ? 11000 : 8000, ^BOOL {
+        paneUntil(replay ? 3000 : [leg isEqual:@"control"] ? 11000 : 8000, ^BOOL {
             id count = paneEvaluate(view, @"window.p0 ? window.p0.settled : -1", world);
             if (![count isKindOfClass:[NSNumber class]] || [count intValue] < 0) return NO;
             if (firstSeen < 0) firstSeen = paneNow() - began;
@@ -177,6 +184,8 @@ static void p0(void) {
         });
         paneSpin(500);
         id sample = parsed(paneEvaluate(view, @"JSON.stringify(window.p0 || null)", world));
+        if ([leg isEqual:@"control"] && [sample isKindOfClass:[NSDictionary class]])
+            stalled = [[sample objectForKey:@"settled"] isEqual:@0];
         paneCheck(leg, @{@"loaded": @([sample isKindOfClass:[NSDictionary class]]),
                          @"firstSeenMs": firstSeen < 0 ? [NSNull null] : paneTenth(firstSeen),
                          @"sampleMs": paneTenth(paneNow() - began),
@@ -747,6 +756,7 @@ __attribute__((visibility("default"))) int pane_main(int argc, char **argv) {
         httpOrigin = [[given objectForKey:@"--http"] retain];
         httpsOrigin = [[given objectForKey:@"--https"] retain];
         loopOrigin = [[given objectForKey:@"--origin"] retain];
+        plainVariant = [variant isEqual:@"plain"];
         paneSeconds = [[given objectForKey:@"--seconds"] doubleValue];
         PaneRunner *runner = [PaneRunner new];
         for (size_t m = 0; m < sizeof modes / sizeof modes[0]; m++)

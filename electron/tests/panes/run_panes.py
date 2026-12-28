@@ -332,11 +332,12 @@ def main(arguments):
             say_crashes(crashes, known, name, 5 if (report["reason"] or "").startswith("crashed") else 0)
         # After every report, so even a late diagnostic hit is outside the
         # evidence and no scheduled probe loses its time. Check both servers
-        # without WebKit only if the ordinary HTTP page failed to load.
+        # without WebKit if the HTTP page failed to load or its requests stalled.
         for report in reports:
             control = report.get("checks", {}).get("control")
             if (report["mode"] == "p0" and report["variant"] == "plain" and report.get("status") == "ok"
-                    and isinstance(control, dict) and control.get("loaded") is False):
+                    and isinstance(control, dict) and (control.get("loaded") is False or
+                        (isinstance(control.get("ran"), dict) and control["ran"].get("settled") != 6))):
                 if budget - (time.time() - began) <= 10:
                     say("P0 HTTP control skipped for time")
                     break
