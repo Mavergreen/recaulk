@@ -482,6 +482,73 @@ Both left `initWithFrame:configuration:` and `_close` unresolved. The core
 uses the weak import. This remains a diagnostic result. The pinned
 tool and the strict compatibility requirement are unchanged.
 
+### Source receipts and the certificate trust panel
+
+On 2026-12-28 the development analyzer at Drydock checkout
+`f7d03eef7f22154ad9e56dfef436ad269800b4ea` (executable SHA-256
+`cc0cd7284fc1c1d0cde143792ea4416b59f0c047330ace0af80bea1edcedcafb`)
+stopped on the original core above with exit 4, five indirect Objective-C
+entry errors and two unclassified imports of `_objc_copyStruct`.
+It produced no call verdicts. The same errors appeared at the same
+addresses on a separate build from `d3cc4ef` at `-O1` with a source receipt.
+
+For this diagnostic, preprocess each Objective-C source from
+`build/electron-core.sh` to its own `.m` file with `clang -E -P`, preserving
+the target, SDK, defines and includes. The following second compilation
+at `-Os` (also used for preprocessing) removed the five indirect entry
+errors. The C compilation, link, and dSYM steps stayed as in the script.
+
+```sh
+"$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" \
+  -fblocks -fno-objc-arc -Os -gdwarf-5 -grecord-command-line \
+  -mllvm -enable-tail-merge=0 -mllvm -sink-common-insts=0 \
+  -fvisibility=hidden -w -c "$unit" -o "$object"
+# From the directory containing the 19 preprocessed files
+set --
+for unit in *.m; do set -- "$@" --unit "$unit"; done
+drydock-objc own-receipt --clang-prefix "$CL" --sdk "$SDK" "$@" --output "$RECEIPT"
+```
+
+Run the evidence and strict analysis commands above with the preprocessed
+directory as the source root and add `--own-source-receipt "$RECEIPT"` to
+analysis. With or without the receipt, analysis exited 4. On the optimized
+`d3cc4ef` build, `llvm-symbolizer --obj="$DWARF" 0x3de0b 0x3de33` located
+the imports in the generated getter and setter of `EHViewConfiguration.frame`.
+The same two errors still stopped analysis of the optimized `fd9e9e0` core.
+
+Only in a separate, never-executed source copy, declaring that property
+`nonatomic` let the analyzer reach the remaining calls. The production
+property stays atomic. This experiment cannot establish compatibility of
+the production binary.
+
+The receipt bound all 19 Objective-C units. Analysis flagged
+`-[SFCertificateTrustPanel window]` as unsupported. On 10.9.5 a small
+program linked with `-lobjc` loaded SecurityInterface with `dlopen`,
+looked up the class with `objc_getClass` and walked `class_getSuperclass`.
+It reported `SFCertificateTrustPanel → SFCertificatePanel → NSPanel →
+NSWindow`. `class_getInstanceMethod(cls, sel_registerName("window"))`
+returned null. Compiling the old call against the 10.9 SDK declaration
+with `-Werror` failed. At `fd9e9e0` the sheet passes the panel directly.
+`sh tests/electron/outside.sh` and `sh tests/electron/core-build.sh`
+passed, including 17 isolated core tests. Actual dialog interaction remains
+UNVERIFIED.
+
+Repeating the scratch experiment at `fd9e9e0` removed that unsupported
+call. Strict analysis exited 1. The .3 and .4 overlays agreed on 6,739
+site verdicts. With the receipt, 6,017 were supported, 715 unresolved
+and seven classified private (three `_close`, one `paste:`, three
+`WKDownload.progress`). Without the receipt the .3 analyzer left 3,624
+unresolved.
+
+The progress classification needs review. On Aqua WebKit 9625.2.8.11.9.3,
+`grep -A3 '@protocol NSProgressReporting' /System/Library/Frameworks/WebKit.framework/Headers/WKFoundation.h`
+showed a readonly `progress` property. The installed `WKDownload.h`
+declares conformance. After loading WebKit, a runtime check with
+`class_conformsToProtocol` returned true for that class and protocol.
+Both `class_getInstanceMethod` and
+`protocol_getMethodDescription(protocol, selector, YES, YES)` found
+`progress`. No exceptions were added.
+
 ### Launcher and receipt checks
 
 Selecting `stage2-final` adds a converted-shape app. Its executable is a
