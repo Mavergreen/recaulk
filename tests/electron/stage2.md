@@ -419,6 +419,20 @@ logs were intact. The plist variant set only
 This establishes the behavior for the probe. The converted runtime
 still needs separate acceptance evidence.
 
+The additional script-and-image fixture uses the same raw log. It
+requires successful script and image loads and server requests on
+both plain secure pages and the insecure controls. With the setting,
+the same secure pages must report errors and the server must see
+neither request. This is stricter than the general P0 image check.
+
+```sh
+python3 -B electron/tests/panes/mixed_content.py dotted.log
+```
+
+At `d30596e` the command reported `mixed-content fixture: PASS` for
+52398222534 and `INCOMPLETE` for 52380107844. Python 2.7 gave the same
+results.
+
 ### What changes at the launcher's SDK
 
 The guest P0 executable names SDK 10.9. The launcher names SDK 10.11.
@@ -827,6 +841,29 @@ its digest must give the corresponding refusal and exit 78. Seeing the
 app start in either case fails the check, even if another attempt is
 incomplete. The immutable launcher and file layout are under test here.
 Production C=0 still refuses every app. Guest execution is UNVERIFIED.
+
+At `12d5f10` the loader also requires this entry in the resolved
+app's `Contents/Info.plist` before opening the core.
+
+```xml
+<key>AquaWebKitSDKAlignedBehaviors</key>
+<dict>
+    <key>BlockOrUpgradeMixedContent</key>
+    <true/>
+</dict>
+```
+
+`sh tests/electron/loader.sh` passed all 32 loader cases on 10.9.5.
+The setting case includes direct and linked starts, absent and false
+values, malformed containers, a string and the integer 1. Only the
+Boolean true satisfies the requirement. `sh tests/electron/core-build.sh`
+also passed its 17 tests. These use stand-ins.
+
+Run C checks the ten fixture plists at build time. Two additional
+fresh copies of the valid launcher fixture omit the dictionary or set
+the flag to false. The `mixed-content-setting` row requires a valid
+control launch and both named refusals with exit 78 and no app entry.
+The receipt checks retain their own verdict.
 
 ### Cross-app storage
 
