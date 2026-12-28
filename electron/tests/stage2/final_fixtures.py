@@ -15,15 +15,29 @@ import final_loader as loader
 from verify_final import decode
 
 
+def refused_child(row):
+    # checks.js records 'the child' before trying to read its page. If
+    # opening failed the latter throws. Preserve only this negative answer.
+    if row['fixture'] not in ('window-open-page', 'window-open-bridge'):
+        return False
+    got = row['claims'].get('the child')
+    return (not row['controls'] and len(row['claims']) == 1 and isinstance(got, dict)
+            and isinstance(got.get('got'), type(u''))
+            and re.match(r'^(null|throws [A-Za-z]+)\Z', got['got']) is not None)
+
+
 def answer(code, lines, version, slug, step):
     found = [line for line in lines if line.startswith('{"fixture"')]
-    if code or len(found) != 1:
+    if code not in (0, 1) or len(found) != 1:
         raise ValueError('exit %d, %d answers' % (code, len(found)))
     row = decode(found[0])
     if (row.get('fixture') != slug or type(row.get('step')) is not int or row['step'] != step
-            or row.get('electron') != version or row.get('error', True) is not None
+            or row.get('electron') != version or 'error' not in row
             or not all(isinstance(row.get(key), dict) for key in ('claims', 'controls', 'notes'))):
         raise ValueError('invalid answer for step %d: %s' % (step, str(row.get('error'))[:240]))
+    if code or row['error'] is not None:
+        if not (isinstance(row['error'], type(u'')) and row['error'] and refused_child(row)):
+            raise ValueError('fixture failed with exit %d: %s' % (code, str(row['error'])[:240]))
     return row
 
 
@@ -57,7 +71,7 @@ def one(start, version, cell, slug, launches, end, clock):
                     raise ValueError('expected only storage controls before relaunch')
                 if step == 2 and (not row['claims'] or row['controls']):
                     raise ValueError('expected only storage claims after relaunch')
-            if slug == 'browser-window-popup-asks-webviewtag':
+            if slug in ('browser-window-popup-asks-webviewtag', 'window-open-other-partition'):
                 result['popup_events'] = [event for event in events
                                           if event.get('creation') == 'window-open'
                                           and event['kind'] in ('configuration-created', 'configuration-refused')]
@@ -142,6 +156,16 @@ def start(home, version, cell, slug, step, inputs, limit):
     if stores and 'guest identified stores' not in loader.lines(calls):
         raise ValueError('missing guest store control')
     events = [decode(line)['event'] for line in loader.lines(log)]
-    if [event['kind'] for event in events].count('launched') != 1 or not configured(events, cell):
-        raise ValueError('missing launch or configuration for ' + cell['class'])
+    check_launch(events, cell, code, lines, version, slug, step)
     return code, lines, events
+
+
+def check_launch(events, cell, code, lines, version, slug, step):
+    if [event['kind'] for event in events].count('launched') != 1:
+        raise ValueError('missing or duplicate launch')
+    if configured(events, cell):
+        return
+    if (cell['kind'] == 'window-open' and configured(events, dict(cell, kind='browser-window'))
+            and refused_child(answer(code, lines, version, slug, step))):
+        return
+    raise ValueError('missing configuration for ' + cell['class'])

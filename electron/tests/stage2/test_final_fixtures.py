@@ -6,6 +6,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import final_cells
 import final_fixtures as driver
 import verify_final as verify
 
@@ -84,6 +85,41 @@ class Fixtures(unittest.TestCase):
         for code, lines in [(0, []), (124, ['{}']), (0, ['{"fixture":1}'] * 2)]:
             self.assertRaises(ValueError, driver.answer, code, lines, self.version, self.slug, 1)
 
+    def test_page_error_after_positive_popup_refusal_is_a_failure(self):
+        for index, slug in ((1, 'window-open-bridge'), (3, 'window-open-page')):
+            cell = self.table['cells'][index]
+            events = [dict(kind='launched'), {'kind': 'configuration-created',
+                      'creation': 'browser-window', 'class': cell['class']}]
+            def refused(home, version, cell, slug, step, inputs, limit):
+                def report(row):
+                    row.update(controls={}, claims={'the child': dict(got='null', want='opened')},
+                               error='TypeError: cannot read webContents')
+                self.change = report
+                _, lines, _ = self.start(home, version, cell, slug, step, inputs, limit)
+                driver.check_launch(events, cell, code, lines, version, slug, step)
+                return code, lines, events
+            args = (refused, self.version, cell, slug, 1, 100, lambda: 1)
+            genuine = verify.load('expected/' + self.version + '.json')
+            for code in (0, 1):
+                data = driver.one(*args)
+                result = final_cells.judge(cell, genuine, {slug: data}, verify.load('expected-differences.json'))
+                self.assertEqual(result, 'FAIL ' + slug)
+            for code in (124, 71, -11):
+                self.assertRaises(ValueError, driver.one, *args)
+            code = 1
+            events.pop()
+            self.assertRaises(ValueError, driver.one, *args)
+
+    def test_error_cannot_produce_a_positive_popup_result(self):
+        slug = 'window-open-page'
+        for got in ('opened', 'null extra', None, 1):
+            def malformed(row):
+                row.update(controls={}, claims={'the child': dict(got=got)}, error='failed')
+            self.change = malformed
+            _, lines, _ = self.start('', self.version, self.cell, slug, 1, {}, 1)
+            for code in (0, 1):
+                self.assertRaises(ValueError, driver.answer, code, lines, self.version, slug, 1)
+
     def test_missing_opener_leaves_the_child_observation(self):
         def missing(row):
             row['claims']['the child'] = dict(got='closed')
@@ -112,6 +148,10 @@ class Fixtures(unittest.TestCase):
         self.change = lambda row: row.update(popup_events=['app report'])
         result = driver.one(self.start, self.version, self.table['cells'][-1],
                             'browser-window-popup-asks-webviewtag', 1, 100, lambda: 1)
+        self.assertEqual(result['popup_events'], self.events[2:])
+
+        result = driver.one(self.start, self.version, self.table['cells'][1],
+                            'window-open-other-partition', 1, 100, lambda: 1)
         self.assertEqual(result['popup_events'], self.events[2:])
 
     def test_timeout(self):

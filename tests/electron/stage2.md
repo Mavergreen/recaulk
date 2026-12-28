@@ -986,3 +986,26 @@ The supported popup option overrides are show, width, height and title.
 Web preferences are checked separately. The WebKit1 test host retains
 its external-browser path. Actual WebKit child navigation, opener
 visibility and the first preload message remain UNVERIFIED in Run C.
+
+### Run C preparation and popup evidence
+
+The WebKit1 wrapper runs as the fresh Aqua user. Only the preparation
+result crosses from the SSH account. Each early loader refusal gets 15
+seconds. A valid launch still gets 60. The successful path budgets
+4,370 seconds plus setup within 4,500. Guest timing is UNVERIFIED.
+
+For the partition check, the same-partition control must create a child
+of the expected class. A reported refusal fails if the host created
+another child. A report that the second child read nothing needs both
+creations in the expected class.
+
+For the positive popup checks, the fixture records the result of opening
+the child before asking for its page. A reported null or exception can
+therefore prove failure even when reading the missing page then errors.
+This requires the matching launch, opener and fixture answer. It can
+never establish a pass. A timeout or crash leaves the check incomplete.
+
+Local checks used Python 2.7 and 3 in electron/tests/stage2. Running
+`python -B -m unittest test_final_cells test_final_fixtures` with each
+interpreter passed 24 checks including both recorded versions. These
+checks use synthetic observations. Converted guest results are pending.

@@ -61,7 +61,28 @@ def popup(actual):
     return 'PASS' if events == expected else 'INCOMPLETE'
 
 
-def fixture(reference, actual, difference, negative, slug):
+def partition_popup(actual, expected_class):
+    # The host records creation only after checking the requested partition.
+    # A refused second child leaves only the same-partition control.
+    control = {'kind': 'configuration-created', 'creation': 'window-open', 'class': expected_class}
+    events = actual.get('popup_events')
+    if not isinstance(events, list) or not events or events[0] != control:
+        return 'INCOMPLETE'
+    claim = actual['claims'].get('a child of another partition')
+    if not isinstance(claim, dict):
+        return 'INCOMPLETE'
+    created = [e for e in events if isinstance(e, dict) and e.get('kind') == 'configuration-created'
+               and e.get('creation') == 'window-open']
+    if claim.get('got') == 'refused':
+        if len(created) > 1:
+            return 'FAIL'
+        return 'PASS' if events == [control] else 'INCOMPLETE'
+    if len(created) > 1 and created != [control, control]:
+        return 'FAIL'
+    return 'PASS' if events == [control, control] else 'INCOMPLETE'
+
+
+def fixture(reference, actual, difference, negative, slug, expected_class):
     controls = reference['controls']
     if negative and not controls:
         return 'INCOMPLETE'
@@ -80,6 +101,8 @@ def fixture(reference, actual, difference, negative, slug):
     # Once the reference and controls are valid, a wrong observation
     # remains a failure even if a different answer is missing.
     host = popup(actual) if slug == 'browser-window-popup-asks-webviewtag' else 'PASS'
+    if slug == 'window-open-other-partition' and isinstance(observed, dict):
+        host = partition_popup(actual, expected_class)
     if host == 'FAIL':
         return 'FAIL'
     if not isinstance(observed, dict):
@@ -111,7 +134,7 @@ def judge(cell, genuine, answers, known):
             slug = cell['kind'] + '-' + about
             try:
                 reference = for_launch(slug, source[slug], answers[slug])
-                result = fixture(reference, answers[slug], differences.get(about, {}), sign == 'negative', slug)
+                result = fixture(reference, answers[slug], differences.get(about, {}), sign == 'negative', slug, cell['class'])
             except (KeyError, TypeError, ValueError, AttributeError):
                 result = 'INCOMPLETE'
             if result == 'FAIL':

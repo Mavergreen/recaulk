@@ -105,6 +105,9 @@ class RecordedInputs(unittest.TestCase):
                         {'kind': 'configuration-created', 'creation': 'window-open', 'class': 'A1-sandboxed'},
                         {'kind': 'configuration-refused', 'creation': 'window-open', 'reason': 'no-class',
                          'preferences': ['webviewTag'], 'attribute': None}]
+                elif slug == 'window-open-other-partition':
+                    answer['popup_events'] = [
+                        {'kind': 'configuration-created', 'creation': 'window-open', 'class': cell['class']}]
                 elif slug in ('window-open-bridge', 'window-open-page'):
                     answer['inputs'] = {'port': int(answer['claims']['its opener']['got'].split(':')[-1].split('/')[0])}
             for reference in (a, b):
@@ -130,6 +133,23 @@ class RecordedInputs(unittest.TestCase):
                     self.assertEqual(final_cells.judge(cell, a, answers, known), 'FAIL ' + slug)
                     answer['claims']['a popup that asks for webviewTag']['got'] = 'refused'
                     answer['popup_events'] = events
+                if slug == 'window-open-other-partition' and cell['kind'] == 'window-open':
+                    control = answer['popup_events'][0]
+                    claim = answer['claims']['a child of another partition']
+                    wrong = dict(control, **{'class': 'wrong'})
+                    for events in ([], [wrong]):
+                        answer['popup_events'] = events
+                        self.assertTrue(final_cells.judge(cell, a, answers, known).startswith('INCOMPLETE'))
+                    for extra in (control, wrong):
+                        answer['popup_events'] = [control, extra]
+                        self.assertEqual(final_cells.judge(cell, a, answers, known), 'FAIL ' + slug)
+                    claim['got'] = 'reads nothing'
+                    self.assertEqual(final_cells.judge(cell, a, answers, known), 'FAIL ' + slug)
+                    answer['popup_events'] = [control, control]
+                    self.assertEqual(final_cells.judge(cell, a, answers, known), 'PASS')
+                    answer['popup_events'] = [control]
+                    self.assertTrue(final_cells.judge(cell, a, answers, known).startswith('INCOMPLETE'))
+                    claim['got'] = 'refused'
                 if 'inputs' not in answer or not slug.startswith(cell['kind'] + '-'):
                     continue
                 original = copy.deepcopy(answer)
