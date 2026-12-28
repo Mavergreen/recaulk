@@ -39,6 +39,29 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(a[5], data['inputs'])
         self.assertFalse(os.path.exists(a[0]))
 
+    def test_store_observations_belong_to_their_launch(self):
+        # Keep the merged observations identical. Only their launch changes.
+        for write, read in ((2, 1), (1, 1), (2, 2)):
+            def relocate(row):
+                row['controls'] = {'value': {'got': 1}} if row['step'] == write else {}
+                row['claims'] = {'value': {'got': 2}} if row['step'] == read else {}
+            self.change = relocate
+            self.assertRaises(ValueError, self.run_one)
+
+    def test_empty_relaunch(self):
+        def omit_read(row):
+            if row['step'] == 2:
+                row['claims'] = {}
+        self.change = omit_read
+        self.assertRaises(ValueError, self.run_one)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_store_requires_two_launches(self):
+        for count in (1, 3):
+            self.assertRaises(ValueError, driver.one, self.start, self.version, self.cell, self.slug,
+                              count, 100, lambda: 1)
+            self.assertFalse(self.calls)
+
     def test_bad_answers(self):
         for field, value in [('step', True), ('fixture', 'other'), ('electron', '28.3.3'),
                              ('error', 'failed'), ('controls', {'value': {'got': 1}}), ('notes', None)]:

@@ -37,6 +37,9 @@ def free_port():
 
 
 def one(start, version, cell, slug, launches, end, clock):
+    store = slug == 'browser-window-default-store'
+    if store and launches != 2:
+        raise ValueError('default store needs a write and a relaunch')
     home = tempfile.mkdtemp(prefix='stage2-cell.')
     try:
         inputs = dict(token=uuid.uuid4().hex, port=free_port())
@@ -47,6 +50,13 @@ def one(start, version, cell, slug, launches, end, clock):
                 raise ValueError('fixture deadline reached')
             code, lines = start(home, version, cell, slug, step, inputs, limit)
             row = answer(code, lines, version, slug, step)
+            # checks.js defaultStore writes on the first launch and reads on the second.
+            # Validate the phase before merging observations across the two processes.
+            if store:
+                if step == 1 and (not row['controls'] or row['claims']):
+                    raise ValueError('expected only storage controls before relaunch')
+                if step == 2 and (not row['claims'] or row['controls']):
+                    raise ValueError('expected only storage claims after relaunch')
             if slug in ('window-open-bridge', 'window-open-page'):
                 # checks.js uses serve() here, ignoring the requested port. Take only
                 # the server's bound port from page(site), never from the page's reply.
