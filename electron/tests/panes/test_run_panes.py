@@ -53,6 +53,8 @@ if plan == "curly":  # as NSJSONSerialization writes it
         raw.write(b'{"status": "incomplete", "reason": "' + text + b'"}\\n')
     getattr(sys.stderr, "buffer", sys.stderr).write(text + b"\\n")
     sys.exit(0)
+if plan == "pending":
+    line(check="control", value={"loaded": True, "ran": {"settled": 0}})
 if plan == "no-page":
     line(check="control", value={"loaded": False})
 if plan == "fetch":
@@ -181,6 +183,15 @@ class RunPanesTest(unittest.TestCase):
         reports, _ = self.drive(["p2a:plain", "p8:plain", "p7:plain"], PANES_BUDGET="60")
         self.assertEqual(["p2a", "p7"], [o["--mode"] for _, o in self.started()])
         self.assertIn("do not fit", reports["p8:plain"]["reason"])
+
+    def test_p0_pending_diagnostic(self):
+        for python in PYTHONS:
+            reports, lines = self.drive(["p0:plain"], {"p0:plain": "pending"},
+                                        python=python, PANES_NODE="/nonexistent")
+            self.assertIn("panes: P0 HTTP control http: page matched", lines)
+            self.assertEqual(reports["p0:plain"]["checks"]["control"]["ran"]["settled"], 0)
+            self.assertEqual(reports["p0:plain"].get("hits", []), [])
+            self.assertFalse(any(": PASS" in line for line in lines))
 
     def test_p0_diagnostic(self):
         for python in PYTHONS:
