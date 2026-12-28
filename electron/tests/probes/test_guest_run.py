@@ -389,51 +389,31 @@ class GuestRunTest(unittest.TestCase):
         self.assertFalse([l for l in log if l.startswith("installer ") or l.startswith("guest-baseline ")])
         self.assertEqual(len(lanes), 1)
 
-    def alias_guest(self, original="127.0.0.1 localhost"):
-        # Substitute system paths only in the private copy. The guest must never
-        # accept a caller's choice of file or interpreter for a privileged write.
+    def test_panes_leave_hosts_alone_even_on_failure_or_cancellation(self):
+        # Simulate the disposable guest in the private copy so a guest-only
+        # write would reach the fixture and be visible while the panes run.
         hosts = os.path.join(self.dir, "hosts")
+        original = "127.0.0.1 localhost"
         self.write(hosts, original)
         self.env["TEST_HOSTS"] = hosts
         version = os.path.join(self.dir, "version")
-        self.write(version, '#!/bin/sh\necho "${TEST_VERSION:-10.9.5}"\n')
+        self.write(version, "#!/bin/sh\necho 10.9.5\n")
         script = os.path.join(self.probes, "guest-run.sh")
         with open(script) as f:
             copy = f.read()
         self.write(script, copy.replace("/etc/hosts", hosts)
                    .replace("/usr/local/sbin/guest-macosx-shutdown", self.marker)
                    .replace("/usr/bin/sw_vers", version).replace("/usr/bin/python", sys.executable))
-        return hosts
 
-    def test_alias_lasts_only_for_panes_even_on_failure_or_cancellation(self):
-        hosts = self.alias_guest()
         for env, want in (({}, 0), ({"PANES_STATUS": "3"}, 1), ({"TERM_PANES": "1"}, 0)):
             code, out, log, _ = self.run_to_status("inputs", "panes", **env)
             self.assertEqual(code, want, out)
-            self.assertIn("added p0.recaulk.test", out)
-            self.assertIn("127.0.0.1 p0.recaulk.test", log[self.index(log, "hosts ")])
+            self.assertEqual(log[self.index(log, "hosts ")], "hosts %r" % original)
             with open(hosts) as f:
-                self.assertEqual(f.read(), "127.0.0.1 localhost")
+                self.assertEqual(f.read(), original)
+            self.assertFalse([line for line in log if line.startswith("sudo ")
+                              and not line.startswith(("sudo -n installer ", "sudo -n pfctl "))])
             self.index(log, "pfctl -X 4242")
-
-    def test_alias_requires_the_real_marker_and_mavericks(self):
-        self.alias_guest()
-        other = os.path.join(self.dir, "other")
-        self.write(other, "#!/bin/sh\n")
-        for env in ({"GUEST_MARKER": other}, {"TEST_VERSION": "10.10.5"}):
-            out, log, _ = self.run_guest("inputs", "panes", **env)
-            self.assertIn("skipped p0.recaulk.test", out)
-            self.assertEqual(log[self.index(log, "hosts ")], "hosts '127.0.0.1 localhost'")
-            self.assertFalse(any(line.startswith("sudo -n " + sys.executable) for line in log))
-
-    def test_conflicting_alias_is_left_alone_and_panes_still_run(self):
-        original = "192.0.2.1 name P0.Recaulk.Test\n"
-        hosts = self.alias_guest(original)
-        out, log, _ = self.run_guest("inputs", "panes")
-        self.assertIn("could not add p0.recaulk.test", out)
-        self.assertEqual(log[self.index(log, "hosts ")], "hosts %r" % original)
-        with open(hosts) as f:
-            self.assertEqual(f.read(), original)
 
     def test_panes_alone(self):
         code, out, log, lanes = self.run_to_status("inputs", "panes", PANES_STATUS="3")

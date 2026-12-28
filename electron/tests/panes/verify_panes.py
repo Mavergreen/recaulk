@@ -713,7 +713,9 @@ def control_target(report):
     if (control.get("loaded") is not True or control.get("address") != "http: false"
             or not target or target != ran.get("origin")):
         return None
-    match = re.match(r"^http://p0[.]recaulk[.]test:([1-9][0-9]{0,4})\Z", target)
+    # Keep the previous guest name for replays. Each run needs a single
+    # identical target on the insecure control and both secure pages.
+    match = re.match(r"^http://(?:localhost[.]|p0[.]recaulk[.]test):([1-9][0-9]{0,4})\Z", target)
     if match and int(match.group(1)) <= 65535:
         return target
 

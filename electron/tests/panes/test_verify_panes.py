@@ -379,6 +379,19 @@ class VerdictTest(unittest.TestCase):
             ran["settled"] = 0
             self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
 
+    def test_p0_dotted_localhost_needs_an_insecure_page_and_matching_plain(self):
+        for host in ("localhost.", "localhost", "localhost..", "localhost.example", "127.0.0.1"):
+            candidate, reference = p0(), p0(secure=ALL, variant="plain")
+            target = "http://%s:4312" % host
+            for report in (candidate, reference):
+                for leg in ("served", "simulated", "control"):
+                    report["checks"][leg]["ran"]["target"] = target
+                report["checks"]["control"]["ran"]["origin"] = target
+            self.assertKind("PASS" if host == "localhost." else "INCONCLUSIVE", candidate, reports=[reference])
+            self.assertKind("INCONCLUSIVE", candidate)  # older run, different target
+            candidate["checks"]["control"]["address"] = "http: true"
+            self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+
     def test_p0_rejects_incomparable_origins_and_unfinished_pages(self):
         for leg in ("served", "simulated"):
             for plain in (False, True):

@@ -138,7 +138,7 @@ static void rate(void) {
 @end
 
 static void p0(void) {
-    if (![httpOrigin length]) paneFinish(@"incomplete", @"p0.recaulk.test did not resolve exclusively to 127.0.0.1");
+    if (![httpOrigin length]) paneFinish(@"incomplete", @"localhost. did not resolve to the IPv4 listener with only loopback addresses");
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 400, 300) styleMask:NSTitledWindowMask
                                                      backing:NSBackingStoreBuffered defer:NO];
     [window makeKeyAndOrderFront:nil];
