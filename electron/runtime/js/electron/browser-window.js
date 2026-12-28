@@ -76,6 +76,7 @@ function createBrowserWindow(ctx) {
   const UNRESPONSIVE_AFTER = 30000;
 
   class WebContents extends EventEmitter {
+    #queuedReplays = new Set();
     // session: the object that the app gave, if any; partition: the name of the one that its page has
     constructor(window, session, partition) {
       super();
@@ -391,7 +392,22 @@ function createBrowserWindow(ctx) {
       const { loadFinished, replays, document, provisional } = this.window;
       const over = event === 'dom-ready' ? !!document && document.parsed && !provisional : loadFinished;
       if (over && replays && REPLAYED_LOAD_EVENTS.has(event)) {
-        setImmediate(() => { try { listener.call(this, {}); } catch (err) { /* app handler */ } });
+        // EventEmitter removes the last matching registration first. If that slot is
+        // reused before delivery, only the new registration should hear this replay.
+        const copies = () => this.rawListeners(event).filter(fn => fn === listener).length;
+        const slot = copies();
+        const replay = { event, listener, slot };
+        this.#queuedReplays.add(replay);
+        setImmediate(() => {
+          this.#queuedReplays.delete(replay);
+          // A listener registered just before reload must still be there for the next document.
+          const w = this.window;
+          if (w.destroyed || !w.replays || w.reloading || w.provisional || w.document !== document) return;
+          if (copies() < slot) return;
+          for (const later of this.#queuedReplays)
+            if (later.event === event && later.listener === listener && later.slot === slot) return;
+          try { listener.call(this, {}); } catch (err) { /* app handler */ }
+        });
       }
       return result;
     }
@@ -1099,9 +1115,14 @@ function createBrowserWindow(ctx) {
     'window.stays': () => ctx.windowStays(),     // its page does
     // spec: the same run and case, unloads: preventDefault lets the page be left. An app that hasn't answered keeps it
     'window.pagePreventsUnload': (w, { requestId }) => {
+      const { reloading } = w;
       const leaves = !lets(w.webContents, 'will-prevent-unload');
       if (w.rendererInitialized) w.noteHeartbeat();     // it stood still while the app decided: that silence isn't the page's
-      if (!leaves) w.wanted = null;
+      if (!leaves) {
+        w.wanted = null;
+        // An idle reload that stays has no stopLoading to clear its marker.
+        if (!w.loading && w.reloading === reloading) w.reloading = null;
+      }
       ctx.channel.post('window.answerUnload', { windowId: w.id, requestId, leaves });
     },
     'window.asksPermission': (w, { requestId, permission, url, isMainFrame }) => {

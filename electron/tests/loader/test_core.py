@@ -244,11 +244,13 @@ class Core(run.Base):
 
     def test_reload_messages_reach_the_app_once(self):
         self.check_closing_messages("""
-          const loaded = new Promise(resolve => ipcMain.once('reloaded', resolve));
+          const loaded = new Promise(resolve => win.webContents.once('did-finish-load', resolve));
           win.webContents.reload();
           await loaded;
+          report('finishedAfterPreload', reloaded);
         """)
         self.assertIs(self.reports.get("distinct"), True, self.said)
+        self.assertIs(self.reports.get("finishedAfterPreload"), True, self.said)
 
     def check_closing_messages(self, leave):
         self.write("one.html", "<body>one</body>")
@@ -257,8 +259,7 @@ class Core(run.Base):
           const { ipcRenderer } = require('electron');
           if (location.pathname.endsWith('/one.html')) {
             const reply = ipcRenderer.sendSync('control', 40);
-            if (reply === 'reload') ipcRenderer.send('reloaded');
-            else for (const name of ['beforeunload', 'pagehide']) {
+            if (reply !== 'reload') for (const name of ['beforeunload', 'pagehide']) {
               addEventListener(name, () => {
                 try { ipcRenderer.sendSync('save', name, reply); }
                 catch (error) { ipcRenderer.send('unanswered', name, error.message); }
@@ -269,9 +270,10 @@ class Core(run.Base):
         self.write("main.js", APP % ("""
           const path = require('path');
           const saved = [], unanswered = [];
-          let firstFrame;
+          let firstFrame, reloaded = false;
           ipcMain.on('control', (event, value) => {
             if (firstFrame) {
+              reloaded = true;
               report('distinct', event.senderFrame !== firstFrame);
               event.returnValue = 'reload';
             } else {

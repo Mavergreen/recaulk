@@ -289,6 +289,56 @@ const cases = {
       assert.deepStrictEqual(events, [STARTS, ['navigate', UNFINISHED], failed, ['navigate', QUICK], FINISHES, STOPS]);
     }
   },
+  async 'a queued replay cannot satisfy the next load or call a removed listener'() {
+    for (const next of ['none', 'reload', 'load', 'already arrived', 'removed']) {
+      const { window, host, load } = page();
+      const wc = window.webContents;
+      let once = 0, ongoing = 0;
+      const count = () => { ongoing++; };
+      wc.once('did-finish-load', () => { once++; });
+      wc.on('did-finish-load', count);
+      if (next === 'removed') {
+        wc.removeListener('did-finish-load', count);
+        wc.removeAllListeners('did-finish-load');
+      }
+      if (next === 'reload') wc.reload();
+      const other = next === 'load' && load(QUICK);
+      if (next === 'already arrived') arrives(host, load(QUICK), QUICK);
+      await settled();
+      const expected = ['none', 'already arrived'].includes(next) ? 1 : 0;
+      assert.deepStrictEqual([once, ongoing], [expected, expected], next);
+      if (other || next === 'reload') {
+        arrives(host, other || { id: 0 }, other ? QUICK : FIRST);
+        await settled();
+        assert.deepStrictEqual([once, ongoing], [1, 1], next);
+      }
+    }
+  },
+  async 'a late listener can still hear a page that refused an idle reload'() {
+    const { window, host } = page();
+    window.webContents.reload();
+    host('pagePreventsUnload', { requestId: 1 });
+    let heard = 0;
+    window.webContents.once('did-finish-load', () => { heard++; });
+    await settled();
+    assert.strictEqual(heard, 1);
+  },
+  async 'replay counts live registrations of the same callback'() {
+    for (const copies of [1, 2]) {
+      const { window: { webContents: wc } } = page();
+      let heard = 0;
+      const count = () => { heard++; };
+      wc.on('did-finish-load', count);
+      wc.off('did-finish-load', count);
+      for (let i = 0; i < copies; i++) wc.on('did-finish-load', count);
+      await settled();
+      assert.strictEqual(heard, copies);
+      wc.on('did-finish-load', count);
+      wc.off('did-finish-load', count);
+      await settled();
+      assert.strictEqual(heard, copies);
+    }
+  },
   async 'reload, over a page'() {
     for (const reload of ['reload', 'reloadIgnoringCache', 'forcefullyCrashRenderer']) {
       const { window, host, load, events } = page();
