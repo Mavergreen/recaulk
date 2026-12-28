@@ -539,7 +539,16 @@ from this measurement.
 
 ## Acceptance
 
-Run C is UNVERIFIED. The local engine tests use memory only. P1 measured
+Run C is UNVERIFIED. Its unit report must include both reply timings
+in order for `main_process`, `download_race`, `window_race` and the
+WebKit1 `engine`. Running the following from `electron/tests/stage2`
+checks collection, omissions, duplication and ordering.
+
+```sh
+python3 -B -m unittest test_final_units test_verify_final
+```
+
+The local engine tests use memory only. P1 measured
 WebKit directly. The guest-only `named-stores` fixture runs the engine
 in five processes. It checks two named stores, a case alias and the default
 store for cookies, local storage, IndexedDB, Cache Storage and service workers.
@@ -713,6 +722,7 @@ above. Each returned exit 1 with zero analysis errors.
 | `75033fc` with explicit loop bodies | 6,052 | 683 | 4 |
 | `75033fc` with the runtime changes in `2da60db` | 6,080 | 651 | 4 |
 | `930a83d` | 6,113 | 618 | 4 |
+| `7b2afa1` | 6,131 | 600 | 4 |
 
 The build with the runtime changes in `2da60db` has four fewer sites
 than the preceding build and different machine code. Grouping
@@ -720,9 +730,12 @@ by function, selector and verdict showed no new unresolved or private
 calls. Three `_close` calls and one `paste:` remain private. These trials
 leave the pinned tools, atomic property and acceptance rules unchanged.
 
-Comparing the last two reports by site found 33 changes among 6,735
-sites, all from unresolved to supported. The instruction section had
-the same SHA-256 in both builds,
+Comparing the reports by site found 33 changes among 6,735 sites at
+`930a83d` and another 18 at `7b2afa1`, all from unresolved to supported.
+The first scratch build for the latter used a longer path. The path
+to EHChannel.m appeared in `strings core.dylib` and `otool -l` showed
+the literal section shifted by 16 bytes. With equal-length build paths,
+the 385,167 bytes of `__text` had the same SHA-256 across all three builds,
 `2ee02f258201fc0c6fe63682d022b32cf2297a840940475ad9fee309dd3b81d7`.
 
 ### Launcher and receipt checks
