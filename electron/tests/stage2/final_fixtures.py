@@ -125,6 +125,12 @@ def configured(events, cell):
     return (('browser-window', cell['class']) in made and (cell['kind'], cell['class']) in made)
 
 
+def check_pin(slug, calls):
+    if slug == 'browser-window-insecure-content':
+        if 'guest certificate matched' not in calls or 'guest certificate mismatch' in calls:
+            raise ValueError('missing or mismatched guest HTTPS certificate')
+
+
 def start(home, version, cell, slug, step, inputs, limit):
     loader.check_location()
     name = cell['class'] + '.app'
@@ -135,7 +141,7 @@ def start(home, version, cell, slug, step, inputs, limit):
         loader.install_runtime(home, 'recaulk-electron')
         os.mkdir(data)
         os.mkdir(scratch)
-        if slug.endswith('-insecure-content'):
+        if slug == 'browser-window-insecure-content':
             with open(os.devnull, 'w') as null:
                 subprocess.check_call(['/usr/bin/openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
                                        '-days', '2', '-subj', '/CN=127.0.0.1', '-keyout', 'key.pem',
@@ -153,7 +159,9 @@ def start(home, version, cell, slug, step, inputs, limit):
         code, _ = loader.invoke(bundle, stores=stores, arguments=words, stdout=output, limit=limit)
         output.seek(0)
         lines = output.read().decode('utf-8').splitlines()
-    if stores and 'guest identified stores' not in loader.lines(calls):
+    recorded = loader.lines(calls)
+    check_pin(slug, recorded)
+    if stores and 'guest identified stores' not in recorded:
         raise ValueError('missing guest store control')
     events = [decode(line)['event'] for line in loader.lines(log)]
     check_launch(events, cell, code, lines, version, slug, step)

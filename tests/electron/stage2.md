@@ -1009,3 +1009,28 @@ Local checks used Python 2.7 and 3 in electron/tests/stage2. Running
 `python -B -m unittest test_final_cells test_final_fixtures` with each
 interpreter passed 24 checks including both recorded versions. These
 checks use synthetic observations. Converted guest results are pending.
+
+### Run C HTTPS control
+
+Only the test core in the disposable guest may install the certificate
+handler. The driver captures the exact temporary leaf before launching
+`browser-window-insecure-content`. The fresh user, guest marker and
+fixture argument are required. The fixture chooses an ephemeral port.
+The handler accepts only a direct HTTPS server trust challenge on
+`127.0.0.1` with the captured leaf. It cancels other challenges.
+Missing match evidence or any mismatch makes the control incomplete.
+This measures mixed content. The session certificate API remains
+unverified and the test installs no certificate in a trust store.
+
+On 10.9.5, a local windowless SDK 10.11 harness used the same handler
+on its own delegate with a temporary Python server on IPv4 loopback.
+In the local experiment, `sh compile-pin.sh` and `python3 -Bu test-pin.py`
+reported `match served 3279 secure True`. Both a different certificate
+for the same IP and the original certificate at `localhost.` yielded
+`guest certificate mismatch`, error −999 and `NO PAGE`. This checks
+the challenge handler only. The converted app and its separate
+non-loopback HTTP control remain UNVERIFIED.
+
+`sh tests/electron/core-build.sh` passed 18 tests including rejection
+outside the fresh guest and checked the production core for test names.
+The strict Objective-C compatibility check remains separate.

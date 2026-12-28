@@ -99,6 +99,12 @@ class Core(run.Base):
 
     # -- the loader refuses, and the core is never asked
 
+    def test_certificate_pin_needs_the_fresh_guest(self):
+        self.assertEqual(self.start("fixture=browser-window-insecure-content",
+                                   LOADER_TEST_GUEST_CERT="AA==", RECAULK_ELECTRON_PROBES="true",
+                                   RECAULK_DISPOSABLE_GUEST="1"), 73, self.said)
+        self.assertEqual(self.reports, {})
+
     def test_no_receipt(self):
         shutil.rmtree(os.path.join(self.resources, "drydock-electron"))
         self.refuses("receipt")

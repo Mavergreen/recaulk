@@ -23,6 +23,26 @@ def sample():
 
 
 class Launcher(unittest.TestCase):
+    def test_pin_is_only_for_the_insecure_content_launch(self):
+        import final_loader as loader
+        home = tempfile.mkdtemp()
+        try:
+            args = ['fixture=browser-window-insecure-content']
+            self.assertEqual(loader.guest_options(home, False, []), {})
+            self.assertEqual(loader.guest_options(home, False, ['fixture=window-open-page']), {})
+            self.assertNotIn('LOADER_TEST_GUEST_CERT', loader.guest_options(home, True, []))
+            self.assertRaises(IOError, loader.guest_options, home, False, args)
+            os.mkdir(os.path.join(home, 'scratch'))
+            with open(os.path.join(home, 'scratch', 'cert.pem'), 'w') as f:
+                f.write('-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n')
+            env = loader.guest_options(home, False, args)
+            self.assertEqual(env['LOADER_TEST_GUEST_CERT'], 'AQID')
+            self.assertEqual(env['RECAULK_DISPOSABLE_GUEST'], '1')
+            self.assertNotIn('LOADER_TEST_GUEST_STORES', env)
+            self.assertRaises(ValueError, loader.guest_options, home, True, args)
+        finally:
+            shutil.rmtree(home)
+
     def test_real_evidence_required(self):
         import verify_final
         def check(report):

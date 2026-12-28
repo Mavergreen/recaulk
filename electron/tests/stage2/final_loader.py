@@ -151,6 +151,26 @@ def install_runtime(home, source):
     os.symlink(PREFIX, os.path.join(runtime, 'prefixes'))
 
 
+def guest_options(home, stores, arguments):
+    pin = 'fixture=browser-window-insecure-content' in arguments
+    if not stores and not pin:
+        return {}
+    env = dict(RECAULK_DISPOSABLE_GUEST='1',
+               RECAULK_ELECTRON_PROBES=os.environ.get('RECAULK_ELECTRON_PROBES', ''))
+    if pin:
+        if stores:
+            raise ValueError('the HTTPS fixture needs an in-memory store')
+        # Snapshot the leaf before the app runs. Never pass the private key.
+        import base64
+        import ssl
+        with open(os.path.join(home, 'scratch', 'cert.pem')) as cert:
+            der = ssl.PEM_cert_to_DER_cert(cert.read())
+        env['LOADER_TEST_GUEST_CERT'] = base64.b64encode(der).decode('ascii')
+    else:
+        env['LOADER_TEST_GUEST_STORES'] = '1'
+    return env
+
+
 def begin(bundle, stores=False, arguments=(), stdout=None, limit=LAUNCH_SECONDS):
     check_location()
     home = os.path.dirname(bundle)
@@ -164,9 +184,7 @@ def begin(bundle, stores=False, arguments=(), stdout=None, limit=LAUNCH_SECONDS)
                LOADER_TEST_PREFIXES=PREFIX, LOADER_TEST_DIALOG=dialog,
                LOADER_TEST_CALLS=os.path.join(home, 'calls'),
                LOADER_TEST_WEBKIT='/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info.plist')
-    if stores:
-        env.update(LOADER_TEST_GUEST_STORES='1', RECAULK_DISPOSABLE_GUEST='1',
-                   RECAULK_ELECTRON_PROBES=os.environ.get('RECAULK_ELECTRON_PROBES', ''))
+    env.update(guest_options(home, stores, arguments))
     bound = os.path.join(HERE, '../baseline/bound.py')
     child = subprocess.Popen([sys.executable, bound, str(limit), exe] + list(arguments), cwd='/', env=env, stdout=stdout)
     return child, digest

@@ -24,6 +24,8 @@ static void note(NSString *what) {
     fclose(f);
 }
 
+#import "guest_certificate.h"
+
 @interface NSObject (CoreStandIns)
 - (NSInteger)standIn_runModal;
 - (BOOL)standIn_openURL:(NSURL *)url;
@@ -66,13 +68,18 @@ __attribute__((constructor)) static void standIn(void) {
         Class object = [NSObject class], store = [WKWebsiteDataStore class];
         // The guest fixture alone needs the engine's identified stores. Ordinary core tests always use memory.
         BOOL keep = getenv("LOADER_TEST_GUEST_STORES") != NULL;
-        if (keep) {
+        const char *pin = getenv("LOADER_TEST_GUEST_CERT");
+        if (keep || pin) {
             struct passwd *account = getpwuid(getuid());
             if (!getenv("LOADER_TEST_CALLS") || !account || strcmp(account->pw_name, "freshprobe")
                 || !getenv("RECAULK_ELECTRON_PROBES") || strcmp(getenv("RECAULK_ELECTRON_PROBES"), "true")
                 || !getenv("RECAULK_DISPOSABLE_GUEST") || strcmp(getenv("RECAULK_DISPOSABLE_GUEST"), "1")
                 || access("/usr/local/sbin/guest-macosx-shutdown", X_OK)) _exit(73);
-            note(@"guest identified stores");
+            if (pin) {
+                NSArray *args = [[NSProcessInfo processInfo] arguments];
+                if (keep || ![args containsObject:@"fixture=browser-window-insecure-content"] ||
+                    !installGuestCertificate(NSClassFromString(@"EHWKLink"), @(pin))) _exit(73);
+            } else note(@"guest identified stores");
         }
         BOOL all = getenv("LOADER_TEST_CALLS") && standInForOutside(nil)        // these come after it, and win
             && standInHere([NSAlert class], @selector(runModal), @selector(standIn_runModal), object)

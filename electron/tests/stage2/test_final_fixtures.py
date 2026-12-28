@@ -31,6 +31,13 @@ class Fixtures(unittest.TestCase):
     def run_one(self):
         return driver.one(self.start, self.version, self.cell, self.slug, 2, 100, lambda: 1)
 
+    def test_tls_control_requires_the_host_match(self):
+        slug = 'browser-window-insecure-content'
+        driver.check_pin(slug, ['guest certificate matched'])
+        driver.check_pin('browser-window-permission', [])
+        for calls in ([], ['guest certificate mismatch'], ['guest certificate matched', 'guest certificate mismatch']):
+            self.assertRaises(ValueError, driver.check_pin, slug, calls)
+
     def test_relaunch(self):
         data = self.run_one()
         self.assertEqual(data['claims'], {'value': {'got': 2}})
