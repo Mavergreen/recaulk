@@ -5,6 +5,7 @@
 //       seen to notice a protection that is gone. For the questions it only has to run
 const { EventEmitter } = require('events');
 const fs = require('fs');
+const { socketPath } = require('./local');
 const http = require('http');
 const https = require('https');
 const Module = require('module');
@@ -170,7 +171,7 @@ async function load(url, ses) {
   if (url.startsWith('file:')) return { status: 200, headers: {}, body: fs.readFileSync(fileURLToPath(url)) };
   return new Promise((resolve, reject) => {
     const get = url.startsWith('https:') ? https.get : http.get;
-    get(url, { rejectUnauthorized: !ses.verify, agent: false }, (response) => {
+    get(url, { socketPath: socketPath(url), rejectUnauthorized: !ses.verify, agent: false }, (response) => {
       const parts = [];
       response.on('data', (d) => parts.push(d));
       for (const text of (ses.watch && response.headers['set-cookie']) || []) writeCookie(ses, new URL(url).hostname, text);
@@ -350,7 +351,11 @@ class Page extends EventEmitter {
       fetch: (url, options) => this.read(url, options),
       localStorage: { getItem: (k) => (k in local() ? local()[k] : null), setItem: (k, v) => { local()[k] = v; } },
       navigator: {
-        sendBeacon: (to) => { http.request(new URL(to, this.url), { method: 'POST' }).on('error', () => {}).end(); return true; },
+        sendBeacon: (to) => {
+          const url = new URL(to, this.url);
+          http.request(url, { socketPath: socketPath(url), method: 'POST' }).on('error', () => {}).end();
+          return true;
+        },
         userActivation: { hasBeenActive: false },
         plugins: this.prefs.plugins ? [1] : [],
         permissions: { query: async ({ name }) => ({ state: (page.ses.checks ? page.ses.checks() : FAULTS.has('grants')) ? 'granted' : 'prompt', name }) },

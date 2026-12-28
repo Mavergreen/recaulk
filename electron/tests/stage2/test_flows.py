@@ -5,7 +5,9 @@
 import json
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -16,6 +18,21 @@ STAND_IN = os.path.join(HERE, 'stand-in/electron.sh')
 
 
 class Flows(unittest.TestCase):
+    def setUp(self):
+        # Use short socket paths even when TMPDIR is deep. Children share the
+        # directory, and cleanup also covers a timed-out fixture.
+        sockets = tempfile.TemporaryDirectory(prefix='flows-', dir='/tmp')
+        self.addCleanup(sockets.cleanup)
+        for patch in (mock.patch.dict(os.environ, STAND_IN_DIR=sockets.name, STAND_IN_SOCKETS='[]'),
+                      mock.patch.object(r, 'free_port', return_value=31000)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_child_reaches_both_parent_servers(self):
+        answer = self.question('switches', '')['notes']['no switch']
+        self.assertEqual(answer['errors'], [])
+        self.assertEqual(answer['said'][1], 'refused: TypeError')
+
     def run_as(self, version='44.12.2', only='', faults='', genuine=False):
         os.environ.update(STAND_IN_VERSION=version, STAND_IN_FAULTS=faults)
         self.addCleanup(os.environ.pop, 'STAND_IN_VERSION', None)
@@ -233,6 +250,8 @@ class Flows(unittest.TestCase):
             said = [x for x in events if isinstance(x, dict)]
             self.assertEqual([x['message'] for x in said].count('first'), 2 if 'frame' in name else 1, name)
             self.assertIn(['did-navigate', said[0]['from']], events, name)
+            if 'another site' in name:
+                self.assertEqual(said[0]['from'], 'OTHER/quick?second')
 
     def differs(self, faults, slug, *claims):
         result = self.run_as(only='A1-sandboxed/' + slug, faults=faults)
