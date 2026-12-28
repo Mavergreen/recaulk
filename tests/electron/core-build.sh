@@ -42,6 +42,8 @@ awk '$1 == "cmd" { d = ($2 ~ /_DYLIB$/ && $2 != "LC_ID_DYLIB") ? $2 : "" } d != 
   || bad "its rpaths are $(awk '$1 == "cmd" { r = ($2 == "LC_RPATH") } r && $1 == "path" { print $2 }' "$D/load" | xargs)"
 foreign="$(sed 1,2d "$D/dylibs" | grep -v -e ' /usr/lib/' -e ' /System/Library/Frameworks/' || :)"
 [ -z "$foreign" ] || bad "it loads $foreign"
+# EHApp loads the trust panel on first use.
+if grep -Fq '/SecurityInterface.framework/' "$D/dylibs"; then bad "the core links SecurityInterface at startup"; fi
 # spec: electron/runtime/host/EHWKImports.h -- without Aqua WebKit it still opens, and refuses by name
 grep -qx 'LC_LOAD_WEAK_DYLIB /System/Library/Frameworks/WebKit.framework/Versions/A/WebKit' "$D/dylibs" || bad "it does not load WebKit weakly"
 strong() { "$B/llvm-nm" -m "$1" | grep -E ' (_OBJC_(META)?CLASS_\$_WK|_WK)' | grep '(undefined)' | grep -v ' weak external ' || :; }

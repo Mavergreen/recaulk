@@ -19,17 +19,7 @@ extern CGError CGSSetWindowBackgroundBlurRadius(CGSConnectionID connection,
 #import <IOKit/ps/IOPSKeys.h>
 #import <Security/Security.h>
 #import <ApplicationServices/ApplicationServices.h>
-
-// SecurityInterface is loaded lazily, so its trust panel is declared here
-// rather than pulled in as a link-time dependency.
-@interface SFCertificateTrustPanel : NSObject
-+ (id)sharedCertificateTrustPanel;
-- (NSInteger)runModalForTrust:(SecTrustRef)trust message:(NSString *)message;
-- (void)beginSheetForWindow:(NSWindow *)window modalDelegate:(id)delegate
-             didEndSelector:(SEL)selector contextInfo:(void *)info
-                      trust:(SecTrustRef)trust message:(NSString *)message;
-- (NSWindow *)window;
-@end
+#import <SecurityInterface/SFCertificateTrustPanel.h>
 #import <CommonCrypto/CommonCryptor.h>
 
 // Marks a menu item whose title is the wording its role supplied, so the item
@@ -1052,7 +1042,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
             [panel beginSheetForWindow:parent modalDelegate:self
                         didEndSelector:@selector(sheetDidEnd:returnCode:contextInfo:)
                            contextInfo:NULL trust:trust message:message];
-            [NSApp runModalForWindow:[panel window]];
+            [NSApp runModalForWindow:panel];
         } else {
             [panel runModalForTrust:trust message:message];
         }

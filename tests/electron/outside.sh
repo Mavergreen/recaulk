@@ -39,6 +39,16 @@ done
 wait
 set -- "$D"/host/*.o
 [ $# -eq "$n" ] && [ "$n" -gt 15 ] || { echo "FAIL: $# of the host's $n files were built"; exit 1; }
+# The trust panel is itself a window. Compile against its SDK declaration
+# even if the host drops the import, and keep the framework lazy.
+"$CL/bin/clang" --no-default-config --target=x86_64-apple-macos10.9 -isysroot "$SDK" -fblocks \
+  "-I$H" -Ielectron/runtime/content -Ielectron/runtime/loader -Ielectron/sdk/include \
+  -include SecurityInterface/SFCertificateTrustPanel.h -Werror -fsyntax-only "$H/EHApp.m" ||
+  bad "the trust dialog disagrees with the SDK"
+"$CL/bin/llvm-nm" -u "$D/host/EHApp.o" > "$D/imports"
+if grep -Fq 'OBJC_CLASS_$_SFCertificateTrustPanel' "$D/imports"; then
+  bad "the trust panel must be looked up at runtime"
+fi
 found="$(check "$U" "$@")" || bad "neither in outside.m nor in outside.txt:
 $found"
 
