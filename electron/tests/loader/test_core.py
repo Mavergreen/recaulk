@@ -231,6 +231,80 @@ class Core(run.Base):
         self.assertEqual(self.reports.get("agents"), ["Session/first", "Session/second"], self.said)
         self.assertEqual(self.reports.get("remaining"), "first", self.said)
 
+    def test_navigation_messages_reach_the_app_once(self):
+        self.check_closing_messages("await win.loadFile(path.join(__dirname, 'two.html'));")
+
+    def test_window_close_messages_reach_the_app_once(self):
+        self.check_closing_messages("""
+          app.on('window-all-closed', () => {});
+          const closed = new Promise(resolve => win.once('closed', resolve));
+          win.close();
+          await closed;
+        """)
+
+    def test_reload_messages_reach_the_app_once(self):
+        self.check_closing_messages("""
+          const loaded = new Promise(resolve => ipcMain.once('reloaded', resolve));
+          win.webContents.reload();
+          await loaded;
+        """)
+        self.assertIs(self.reports.get("distinct"), True, self.said)
+
+    def check_closing_messages(self, leave):
+        self.write("one.html", "<body>one</body>")
+        self.write("two.html", "<body>two</body>")
+        self.write("preload.js", """
+          const { ipcRenderer } = require('electron');
+          if (location.pathname.endsWith('/one.html')) {
+            const reply = ipcRenderer.sendSync('control', 40);
+            if (reply === 'reload') ipcRenderer.send('reloaded');
+            else for (const name of ['beforeunload', 'pagehide']) {
+              addEventListener(name, () => {
+                try { ipcRenderer.sendSync('save', name, reply); }
+                catch (error) { ipcRenderer.send('unanswered', name, error.message); }
+              });
+            }
+          }
+        """)
+        self.write("main.js", APP % ("""
+          const path = require('path');
+          const saved = [], unanswered = [];
+          let firstFrame;
+          ipcMain.on('control', (event, value) => {
+            if (firstFrame) {
+              report('distinct', event.senderFrame !== firstFrame);
+              event.returnValue = 'reload';
+            } else {
+              firstFrame = event.senderFrame;
+              event.returnValue = value + 2;
+            }
+          });
+          ipcMain.on('save', (event, name, reply) => {
+            saved.push([name, reply, path.basename(event.senderFrame.url),
+                        event.sender === win.webContents, event.senderFrame === firstFrame]);
+            event.returnValue = 'saved';
+          });
+          ipcMain.on('unanswered', (event, name, reason) => unanswered.push([name, reason, event.senderFrame === firstFrame]));
+          const win = new BrowserWindow({ show: false, webPreferences: { preload: path.join(__dirname, 'preload.js') } });
+          await win.loadFile(path.join(__dirname, 'one.html'));
+          app.once('will-quit', () => {
+            report('saved', saved);
+            report('unanswered', unanswered);
+          });
+          %s
+          report('completed', true);
+        """ % leave))
+        self.receipt = self.of(run.t.PASEO, recorded(preload="app.asar/preload.js"))
+        self.write_receipt()
+        self.assertEqual(self.start(), 0, self.said)
+        self.assertIs(self.reports.get("completed"), True, self.said)
+        names = ["beforeunload", "pagehide"]
+        self.assertEqual(self.reports.get("saved"), [[name, 42, "one.html", True, True] for name in names], self.said)
+        self.assertEqual(self.reports.get("unanswered"),
+                         [[name, "sendSync: no answer from the app", True] for name in names], self.said)
+        self.assertEqual([x for x in self.written if x["kind"] == "sync-unanswered"],
+                         [{"kind": "sync-unanswered", "count": 1, "origin": "file"}] * 2)
+
     def test_embedder_observes_a_refused_webview_without_creating_a_guest(self):
         self.write("preload.js", "// No guest preload")
         self.write("index.html", """

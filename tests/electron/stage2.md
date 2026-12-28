@@ -208,6 +208,18 @@ The 8 MiB round trips preserved the byte array. The test printed
 the bridge test host. Both `pagehide` and `beforeunload` sent once,
 threw for lack of a synchronous answer and produced one observation each.
 
+On the same machine, `sh tests/electron/core-build.sh` reported 17 tests
+OK and strict Objective-C compatibility BLOCKED. The three
+`messages_reach_the_app_once` tests run a hidden window in the test core
+with a Node handler. On navigation to another file, reload and window
+close, the loaded control received 42. The first document sent one
+`beforeunload` and one `pagehide` save. Each reached the app once with
+the original frame identity. Both calls threw for lack of an answer.
+The app reported its counts at `will-quit`. With the fallback
+`host.post('sync-unanswered', ...message)` removed in a scratch copy,
+all three tests failed with empty save lists. These local observations
+do not establish delivery in a converted app on the guest.
+
 To compare file reads with the recorded Electron run above, run
 
 ```sh
