@@ -20,7 +20,13 @@
   var url = function (origin, file) { return origin + '/p0/' + file + '?leg=' + q.leg; };
   seen.origin = location.origin;
   seen.target = q.http;
+  seen.launched = [];
+  seen.turnMs = null;
+  Object.defineProperty(seen, 'readyState', {
+    enumerable: true, get: function () { return document.readyState; }
+  });
   window.p0 = seen;
+  setTimeout(function () { seen.turnMs = Math.round(performance.now()) - seen.startedMs; }, 0);
   window.addEventListener('message', function (e) { if (e.data === 'frame ran') seen.frame = true; });
   function add(part, name, attributes) {
     var e = document.createElement(name);
@@ -28,6 +34,7 @@
     e.onerror = function () { finish(part, 'error'); };
     for (var a in attributes) e[a] = attributes[a];
     document.body.appendChild(e);
+    seen.launched.push(part);
     return e;
   }
   add('script', 'script', {src: url(q.http, 'script.js')});
@@ -39,9 +46,10 @@
     seen.fetch = text.indexOf('p0 data') === 0;
     finish('fetch', 'response');
   }).catch(function () { finish('fetch', 'error'); });
+  seen.launched.push('fetch');
   var x = new XMLHttpRequest();
   x.onloadend = function () { finish('xhr', 'loadend'); };
   x.onload = function () { seen.xhr = x.responseText.indexOf('p0 data') === 0; };
-  try { x.open('GET', url(q.http, 'xhr.txt')); x.send(); } catch (e) { finish('xhr', 'throw'); }
+  try { x.open('GET', url(q.http, 'xhr.txt')); x.send(); seen.launched.push('xhr'); } catch (e) { finish('xhr', 'throw'); }
 })();
 </script></body></html>

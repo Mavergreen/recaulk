@@ -179,8 +179,8 @@ that failure and each had its complete single part. A nonblocking pipe
 reproduced errno 35 locally on Python 2.7. The local writer now resumes
 from the last byte written. Running
 `python3 -B electron/tests/panes/test_run_panes.py ReportTest` passed all
-four tests, including a byte comparison with a slow reader. A guest
-run with this writer remains UNVERIFIED.
+four tests, including a byte comparison with a slow reader. Run
+52339404059 below exercised this writer in the guest.
 
 The local probe now records `firstSeenMs` and `sampleMs` from the host
 request and `startedMs` from the page's performance clock. Each resource's
@@ -193,8 +193,52 @@ of polling and the two HTTPS pages get eight each. The existing
 `sh tests/electron/panes-build.sh` printed `panes-build OK`.
 `node electron/tests/panes/test_p0.js` printed `P0 timing OK` with simulated
 callbacks. Replaying both 52299282118 and 52322622488 with the updated
-judge gave identical summary lines to their original judgments. Guest
-timings with the new instrumentation remain UNVERIFIED.
+judge gave identical summary lines to their original judgments.
+
+### P0 resource timings on Mavericks
+
+[Run 52339404059](https://github.com/Mavergreen/recaulk/actions/runs/52339404059)
+used `ac963ac39d4153e3c4c2cd689a50b5b211a0e10b`. From that checkout,
+the replay exited 1 with `plain=FAIL plist=INCONCLUSIVE spi=INCONCLUSIVE`
+for P0 and `overlay: FAIL`.
+
+```sh
+gh api --allow-escape-sequences repos/Mavergreen/recaulk/actions/jobs/161896272208/logs > resources.log
+python3 -B electron/tests/probes/judge.py resources.log
+grep -E 'pane_server: p0|ELECTRON-PANE p0:|Terminating app due to.*CATransaction' resources.log
+```
+
+The alias resolved only to `127.0.0.1` in 5.006 s. All three HTTP
+controls reported `http: false`. The server recorded the page request
+in each case and no control subresource request, even for the separately
+addressed loopback script. Each page had published its state within
+364 ms of the host request. No resource callback arrived before sampling.
+
+| Variant | HTTP observation time since script start | Served HTTPS | Simulated HTTPS |
+|---|---:|---|---|
+| plain | 11,186 ms | All six loaded by 53 ms | All six loaded by 50 ms |
+| plist | 11,223 ms | Frame pending at 8,340 ms | Frame pending at 8,366 ms |
+| spi | 11,295 ms | Frame pending at 8,334 ms | Frame pending at 8,356 ms |
+
+On the four HTTPS pages with settings enabled, the script, loopback
+script, image and fetch reported errors. XHR reported `loadend` without
+the expected data. Those five callbacks arrived within 31 ms. No resource
+succeeded. The HTTP control and the missing frame callback leave both
+settings unverified. No class qualifies for enforcement.
+
+The guest emitted all 19 pane reports. The earlier pipe error did not
+recur. P2b recorded a press without its release and P4 recorded Tab keys
+going to the wrong view in both plain and spi. In the other-layers mode,
+P2a, P2b, P3 and P7 aborted with an unrecognized
+`+[CATransaction setDefaultDisableRunLoopObserverCommits:]` selector.
+Their results are inconclusive.
+
+The guest data cannot distinguish a script stopping during setup from
+resource operations returning without a callback. The local page now
+records successful DOM insertions, return from fetch and XHR send,
+the first timer callback and document readiness. These are observations
+of page execution only. Server requests and successful loads are checked
+separately. These new fields remain UNVERIFIED on Mavericks.
 
 ### Facts
 

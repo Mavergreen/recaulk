@@ -308,6 +308,26 @@ class VerdictTest(unittest.TestCase):
                     self.assertKind("INCONCLUSIVE", candidate, words, reports=[reference])
                 timing["frame"] = old
 
+    def test_p0_requires_all_launches_when_recorded(self):
+        candidate, reference = p0(), p0(secure=ALL, variant="plain")
+        launches = ["script", "frame", "loopback", "image", "fetch", "xhr"]
+        for report in (candidate, reference):
+            for leg in ("control", "served", "simulated"):
+                ran = report["checks"][leg]["ran"]
+                events = {"fetch": "response", "xhr": "loadend"}
+                ran.update(launched=launches, turnMs=1, readyState="complete", startedMs=10, observedMs=200)
+                ran["timing"] = {key: {"ms": 70, "event": events.get(key, "load")} for key in launches}
+        self.assertKind("PASS", candidate, reports=[reference])
+        for report in (candidate, reference):
+            for leg in ("control", "served", "simulated"):
+                ran = report["checks"][leg]["ran"]
+                for missing in (None, launches[:-1], ["script"]):
+                    ran["launched"] = missing
+                    self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+                ran["launched"] = launches
+        candidate["checks"]["served"]["ran"].update(launched=[], script=True)
+        self.assertKind("FAIL", candidate, reports=[reference])
+
     def test_p0_missing_reference_cannot_mask_a_later_failure(self):
         for absent in (False, True):
             reference = p0(secure=ALL, variant="plain")
