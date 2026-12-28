@@ -312,7 +312,7 @@ class TimeTest(unittest.TestCase):
                          ["host|engine-wk|wk_bridge|wk_loads|wk_panels"])
         for name, limit in limits.items():
             source = self.source("unit", name.replace("-wk", "") + ".m")
-            alarm = r"\n    if \(gOn == ON_WK\) alarm\((\w+)\);" if name.endswith("-wk") else r"\n    alarm\((\w+)\);"
+            alarm = r"\n    if \(gOn == ON_WK && !storage\) alarm\((\w+)\);" if name.endswith("-wk") else r"\n    alarm\((\w+)\);"
             seconds, cases = re.findall(alarm, source), 1
             self.assertEqual(len(seconds), 1, name)
             if seconds == ["kChildSeconds"]:  # each case is a child of its own
