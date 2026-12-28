@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <libproc.h>
 #include <unistd.h>
+#include <pwd.h>
 
 // spec: engine_host.m FakePrint -- it also replaces what a WKWebView gives to print with, before any case could ask for it
 static id fakePrint(id self, SEL command, NSPrintInfo *info) { return [NSPrintOperation printOperationWithView:self]; }
@@ -546,6 +547,86 @@ static void checkPartitions(void) {
 void wk_partitions(void) {
     checkPartitions();
     if (disposableGuest()) needsKeptStore(checkPartitions);
+}
+
+// Run C, separate launches under one guest account and one bundle identifier. The server and the scratch
+// directory outlive all the launches. The caller keeps a second process alive while the peer opens both stores.
+static NSDictionary *partitionReading(EHWKEngine *engine, NSString *name, NSString *tag) {
+    NSString *partition = [name isEqual:@"default"] ? @"" : [@"persist:" stringByAppendingString:name];
+    id<EHEngineDataStore> store = [engine dataStoreForPartition:partition];
+    if (!store) return @{};
+    Host *host = [[Host new] autorelease];
+    EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
+    [configuration setDelegate:host];
+    [configuration setViewId:1];
+    [configuration setWebPreferences:@{@"partition": partition}];
+    [configuration setDataStore:store];
+    id<EHEngineView> view = [engine createViewWithConfiguration:configuration];
+    if (!view) return @{};
+    show(host, view, served(@"store.html"));
+    // All tags are literals below. Judge the subsequent read, even when the write itself reported success.
+    if (tag) value(view, [NSString stringWithFormat:@"write('%@').then(() => 'done')", tag]);
+    NSString *text = value(view, @"read().then(x => JSON.stringify(x))");
+    [view close];
+    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    id record = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+    return [record isKindOfClass:[NSDictionary class]] ? record : @{};
+}
+
+static NSDictionary *readPartitions(EHWKEngine *engine) {
+    NSMutableDictionary *all = [NSMutableDictionary dictionary];
+    for (NSString *name in @[@"default", @"one", @"ONE", @"two"])
+        all[name] = partitionReading(engine, name, nil);
+    return all;
+}
+
+int storagePhase(NSString *phase);
+int storagePhase(NSString *phase) {
+    struct passwd *account = getpwuid(getuid());
+    if (!disposableGuest() || !account || strcmp(account->pw_name, "freshprobe")) return 71;
+    NSError *error = nil;
+    EHWKEngine *engine = [EHWKEngine engineWithBundleIdentifier:@"dev.mavergreen.recaulk.probe.partitions"
+                                                       scripts:wkScripts() error:&error];
+    if (!engine) { NSLog(@"named stores: %@", error); return 2; }
+    [engine setRunsWithoutReceipt:YES];
+    [[engine setup] setVersions:[[(EHWKEngine *)gEngine setup] versions]];
+    [[engine setup] setSystemVersion:[[(EHWKEngine *)gEngine setup] systemVersion]];
+    NSDictionary *result;
+    if ([phase isEqual:@"seed"]) {
+        NSDictionary *before = readPartitions(engine);
+        partitionReading(engine, @"default", @"default");
+        partitionReading(engine, @"one", @"first");
+        partitionReading(engine, @"two", @"second");
+        result = @{@"before": before, @"written": readPartitions(engine)};
+    } else if ([phase isEqual:@"hold"] || [phase isEqual:@"peer"]) {
+        BOOL hold = [phase isEqual:@"hold"];
+        NSString *name = hold ? @"one" : @"two";
+        NSDictionary *before = partitionReading(engine, name, nil);
+        if (hold) {
+            if (![@"ready" writeToFile:[gDirectory stringByAppendingPathComponent:@"ready"] atomically:YES
+                               encoding:NSUTF8StringEncoding error:NULL]) return 2;
+            NSString *resume = [gDirectory stringByAppendingPathComponent:@"resume"];
+            for (int n = 0; ![[NSFileManager defaultManager] fileExistsAtPath:resume]; n++) {
+                if (n == 350) return 2;
+                letPass(0.2);
+            }
+        }
+        NSMutableDictionary *both = [NSMutableDictionary dictionaryWithObject:before forKey:@"before"];
+        if (!hold) both[@"shared"] = partitionReading(engine, @"one", nil);
+        both[@"written"] = partitionReading(engine, name, hold ? @"changed-one" : @"changed-two");
+        result = both;
+    } else if ([phase isEqual:@"clear"]) {
+        NSDictionary *before = readPartitions(engine);
+        __block BOOL cleared = NO;
+        [[engine dataStoreForPartition:@"persist:ONE"] clearData:nil origin:nil completion:^{ cleared = YES; }];
+        if (!waitFor(^BOOL { return cleared; })) return 2;
+        result = @{@"before": before, @"cleared": readPartitions(engine)};
+    } else if ([phase isEqual:@"again"]) result = readPartitions(engine);
+    else return 2;
+    if (![phase isEqual:@"again"]) letPass(7);  // same allowance as P1
+    if (gFailures || gNotRun || [[NSApp windows] count]) return 2;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:result options:0 error:NULL];
+    return [data writeToFile:[gDirectory stringByAppendingPathComponent:phase] atomically:YES] ? 0 : 2;
 }
 
 static NSArray *cookiesOf(id<EHEngineDataStore> store, NSDictionary *filter) {   // "name=value", in order

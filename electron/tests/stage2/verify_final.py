@@ -12,6 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import final_cells
 import final_units
+import final_stores
 import final_verdict
 sys.path.insert(0, os.path.join(HERE, '..', 'probes'))
 sys.path.insert(0, os.path.join(HERE, '..'))
@@ -28,6 +29,7 @@ CHECKS = {
     'compatibility-bump': {'cookie': True, 'storage': True},
     'cap:node-keychain': {'own': True, 'other': False},
     'closed-views': None,
+    'named-stores': None,
 }
 try:
     STRING = basestring
@@ -74,6 +76,8 @@ def measurement(name, result):
         return result
     if result == 'FAIL':
         return 'FAIL'
+    if name == 'named-stores':
+        return final_stores.judge(result)
     if name == 'closed-views':
         fields = ('made', 'start', 'most', 'end', 'during', 'loaded')
         if not isinstance(result, dict) or any(type(result.get(k)) is not int or result[k] < 0 for k in fields):

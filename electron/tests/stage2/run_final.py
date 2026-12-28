@@ -6,6 +6,10 @@ import os
 import pwd
 import subprocess
 import sys
+import tempfile
+import threading
+import time
+import shutil
 
 import verify_final as verify
 
@@ -49,6 +53,69 @@ def emit(name, value):
     sys.stdout.flush()
 
 
+def storage_launches(folder, start):
+    # Every engine has its own alarm. A failed launch must not lend a report to a later one.
+    evidence = {}
+
+    def collect_phase(phase, child):
+        status = child.wait()
+        try:
+            if status:
+                raise ValueError('exit %d' % status)
+            with open(os.path.join(folder, phase)) as source:
+                row = json.load(source)
+            if not isinstance(row, dict):
+                raise ValueError('missing observations')
+            evidence[phase] = row
+        except (IOError, ValueError) as error:
+            print('named-stores', phase, error, file=sys.stderr)
+
+    collect_phase('seed', start('seed'))
+    if 'seed' not in evidence:
+        return evidence
+    holder = start('hold')
+    try:
+        ready = os.path.join(folder, 'ready')
+        end = time.time() + 45
+        while not os.path.exists(ready) and holder.poll() is None and time.time() < end:
+            time.sleep(0.1)
+        if os.path.exists(ready) and holder.poll() is None:
+            peer = start('peer')
+            collect_phase('peer', peer)
+            evidence['overlap'] = dict(holder=holder.pid, peer=peer.pid, ready=True,
+                                       alive_after_peer=holder.poll() is None)
+    finally:
+        with open(os.path.join(folder, 'resume'), 'w'):
+            pass
+        collect_phase('hold', holder)
+    if 'hold' in evidence and 'peer' in evidence:
+        collect_phase('clear', start('clear'))
+        if 'clear' in evidence:
+            collect_phase('again', start('again'))
+    return evidence
+
+
+def named_stores():
+    import fact_server
+    server = fact_server.Server(('127.0.0.1', 0), fact_server.Handler)
+    server.pages = os.path.join(verify.HERE, 'pages')
+    worker = threading.Thread(target=server.serve_forever)
+    worker.daemon = True
+    worker.start()
+    folder = tempfile.mkdtemp(prefix='stage2-stores.')
+    try:
+        def start(phase):
+            env = dict(os.environ, RECAULK_DISPOSABLE_GUEST='1')
+            env.pop('ENGINE_HOME_SET', None)
+            return subprocess.Popen([os.path.join(ROOT, 'unit', 'engine'), 'wk',
+                                     str(server.server_port), folder, phase], env=env)
+        return storage_launches(folder, start)
+    finally:
+        server.shutdown()
+        server.server_close()
+        shutil.rmtree(folder)
+
+
 def main():
     marker = '/usr/local/sbin/guest-macosx-shutdown'
     if (os.environ.get('RECAULK_ELECTRON_PROBES') != 'true' or not os.access(marker, os.X_OK)
@@ -56,6 +123,7 @@ def main():
         sys.exit('stage2-final: INCOMPLETE requires the disposable guest and its fresh user')
     emit('blocks', verify.final_verdict.ALLOWED)
     emit('units', collect(unit))
+    emit('named-stores', named_stores())
 
 
 if __name__ == '__main__':

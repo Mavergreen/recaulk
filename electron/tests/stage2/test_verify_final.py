@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import verify_final as verify
 import test_final_cells
 import test_final_units
+import test_final_stores
 
 
 class Acceptance(unittest.TestCase):
@@ -20,6 +21,7 @@ class Acceptance(unittest.TestCase):
         self.data = (units.table, [fixture.cell], {'44.12.2': fixture.genuine}, fixture.known,
                      ['page_process_dies', 'back_to_a_kept_page', 'claims'])
         self.reports = dict(verify.CHECKS)
+        self.reports["named-stores"] = test_final_stores.sample()
         self.reports['closed-views'] = dict(made=100, start=3, most=4, end=3, during=13, loaded=10)
         self.reports.update(completed=True, webkit={'version': verify.probes.AQUA_WEBKIT,
                             'mapped_current_version': verify.probes.AQUA_WEBKIT_MAPPED,
@@ -93,6 +95,12 @@ class Acceptance(unittest.TestCase):
         with open(os.path.join(verify.HERE, '../unit/wk_bridge.m')) as source:
             cases = source.read().split('static const EHCase kCases[] = {')[1].split('};')[0]
         self.assertEqual(verify.load('bridge-cases.json'), re.findall(r'CASE\((\w+)\)', cases))
+
+    def test_named_stores_are_required(self):
+        self.reports['named-stores']['again']['two']['cookie'] = 'first'
+        self.assertEqual(self.verdict(), 'stage2-final: FAIL')
+        del self.reports['named-stores']
+        self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
 
     def test_complete(self):
         self.assertEqual(self.verdict(), 'stage2-final: PASS')

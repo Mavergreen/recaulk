@@ -134,7 +134,13 @@ handler. The missing beforeunload case carries no delivery guarantee.
 ## Acceptance
 
 Run C is UNVERIFIED. The local engine tests use memory only. P1 measured
-WebKit directly. Relaunch, clearing and concurrent instances through
+WebKit directly. The guest-only `named-stores` fixture runs the engine
+in five processes. It checks two named stores, a case alias and the default
+store for cookies, local storage, IndexedDB, Cache Storage and service workers.
+Two processes must overlap. A missing write leaves its dependent read
+inconclusive. HTTP credentials remain outside this fixture.
+
+Relaunch, clearing and concurrent instances through
 the converted runtime still need a disposable guest. The fixture table is not an enforcement claim.
 Only guest observations can establish persistent storage isolation, real
 drops, page-process recovery, or the complete launcher-to-page path.

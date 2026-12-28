@@ -169,9 +169,17 @@ static const NotRun *mayNotRun(const char *name) {
     return NULL;
 }
 
+// Run C can launch this same engine in separate processes sharing the fresh guest user's stores.
+int storagePhase(NSString *phase);
+
 int main(int argc, char **argv) {
     leaveNoCrashReport();
-    gOn = argc != 4 ? 0 : strcmp(argv[1], "webkit1") == 0 ? ON_WEBKIT1 : strcmp(argv[1], "wk") == 0 ? ON_WK : 0;
+    BOOL storage = argc == 5 && !strcmp(argv[1], "wk");
+    if (storage && access("/usr/local/sbin/guest-macosx-shutdown", X_OK) != 0) {
+        fprintf(stderr, "named stores require a disposable guest\n");
+        return 71;
+    }
+    gOn = argc != 4 && !storage ? 0 : strcmp(argv[1], "webkit1") == 0 ? ON_WEBKIT1 : strcmp(argv[1], "wk") == 0 ? ON_WK : 0;
     if (!gOn) { fprintf(stderr, "usage: engine webkit1|wk PORT DIR\n"); return 2; }
     // platform: CFFIXED_USER_HOME moves NSHomeDirectory() on 10.9, and is read early; MallocScribble overwrites freed memory
     if (!getenv("ENGINE_HOME_SET")) {
@@ -183,7 +191,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     alarm(120);
-    if (gOn == ON_WK) alarm(250);   // it takes 75 to 95 s here, by how busy the Mac is
+    if (gOn == ON_WK && !storage) alarm(250);   // it takes 75 to 95 s here, by how busy the Mac is
     time_t begun = time(NULL);
     gDefers = gOn == ON_WEBKIT1 && getenv("RECAULK_ENGINE_DEFER") && strcmp(getenv("RECAULK_ENGINE_DEFER"), "1") == 0;
     @autoreleasepool {
@@ -202,6 +210,10 @@ int main(int argc, char **argv) {
         }
         gForms = gOn == ON_WK ? &kWKForms : &kWebKit1Forms;
         gEngine = [makeTestEngine() retain];
+        if (storage) {
+            gCase = "named-stores";
+            return gEngine ? storagePhase(@(argv[4])) : 2;
+        }
         if (!gEngine) gNoPass = "no engine";
         for (size_t i = 0; i < sizeof kCases / sizeof kCases[0]; i++) {
             const EHCase *each = &kCases[i];
