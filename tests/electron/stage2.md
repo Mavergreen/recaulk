@@ -419,6 +419,43 @@ logs were intact. The plist variant set only
 This establishes the behavior for the probe. The converted runtime
 still needs separate acceptance evidence.
 
+### What changes at the launcher's SDK
+
+The guest P0 executable names SDK 10.9. The launcher names SDK 10.11.
+On the local 10.9.5 machine, two more windowless comparisons used
+the same P0 page, temporary loopback servers and a minimum OS of 10.9.
+The following commands refer to the local diagnostic drivers.
+
+```sh
+sh "$L/compile11.sh"
+python3 -Bu "$L/sdk11.py"
+sh "$L/compile-off.sh"
+python3 -Bu "$L/sdk-pair.py"
+otool -l "$app/Contents/MacOS/mini" | grep -A3 LC_VERSION_MIN_MACOSX
+/usr/libexec/PlistBuddy -c 'Print AquaWebKitSDKAlignedBehaviors:BlockOrUpgradeMixedContent' "$app/Contents/Info.plist"
+```
+
+Each HTTP control loaded all six resources. Each cell below counts
+HTTP resource requests from the secure page. Successful loads matched
+the request count in each case.
+
+| SDK | Bundle key | Launch | Served HTTPS | Simulated HTTPS |
+| --- | --- | --- | ---: | ---: |
+| 10.9 | absent | direct | 6 | 6 |
+| 10.9 | true | direct | 0 | 0 |
+| 10.9 | true | link to executable | 6 | 6 |
+| 10.11 | absent | direct | 0 | 0 |
+| 10.11 | true | direct | 0 | 0 |
+| 10.11 | false | direct | 6 | 6 |
+| 10.11 | true | link to executable | 0 | 0 |
+| 10.11 | false | link to executable | 0 | 0 |
+
+At SDK 10.11 the negative control for a direct launch is an explicit
+false value. Removing the key did not reproduce the SDK 10.9 result.
+For links the two observations with the opposite setting matched the
+SDK default. These tests cover the P0 page and its specific hosts.
+They do not establish how other image URLs or WebSockets behave.
+
 ### Facts
 
 The judge reported `stage2-facts: INCOMPLETE`. The fresh user check passed.
