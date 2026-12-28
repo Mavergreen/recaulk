@@ -288,6 +288,51 @@ class VerdictTest(unittest.TestCase):
                     (reference if plain else candidate)["checks"][leg]["ran"]["origin"] = origin
                     self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
 
+    def test_p0_reports_which_callbacks_are_still_pending(self):
+        candidate, reference = p0(), p0(secure=ALL, variant="plain")
+        legs = ("control", "served", "simulated")
+        events = {"fetch": "response", "xhr": "loadend"}
+        for report in (candidate, reference):
+            for leg in legs:
+                ran = report["checks"][leg]["ran"]
+                ran.update(startedMs=5003, observedMs=130)
+                ran["timing"] = {name: {"ms": 123, "event": events.get(name, "load")} for name in ALL + ("image", "loopback")}
+        self.assertKind("PASS", candidate, reports=[reference])
+        for report in (candidate, reference):
+            for leg in legs:
+                timing = report["checks"][leg]["ran"]["timing"]
+                old = timing["frame"]
+                for bad in (None, {"ms": 131, "event": "load"}, {"ms": 20, "event": "response"}):
+                    timing["frame"] = bad
+                    words = leg + ": pending frame" if report is candidate else "plain did not"
+                    self.assertKind("INCONCLUSIVE", candidate, words, reports=[reference])
+                timing["frame"] = old
+
+    def test_p0_missing_reference_cannot_mask_a_later_failure(self):
+        for absent in (False, True):
+            reference = p0(secure=ALL, variant="plain")
+            reference["checks"]["served"]["ran"] = None
+            if absent:
+                del reference["checks"]["served"]
+            for leg in ("control", "simulated"):
+                ran = reference["checks"][leg]["ran"]
+                ran.update(startedMs=5003, observedMs=130)
+                events = {"fetch": "response", "xhr": "loadend"}
+                ran["timing"] = {name: {"ms": 123, "event": events.get(name, "load")} for name in ALL + ("image", "loopback")}
+            candidate = p0()
+            candidate["checks"]["simulated"]["ran"]["script"] = True
+            self.assertKind("FAIL", candidate, "simulated: a secure page loaded script", reports=[reference])
+
+    def test_p0_incomplete_controls_and_partial_timing_records(self):
+        for plain in (False, True):
+            for leg in ("control", "served", "simulated"):
+                for change in ({"startedMs": 100}, {"observedMs": 9}, {"settled": 4}, {"timing": {}}):
+                    candidate, reference = p0(), p0(secure=ALL, variant="plain")
+                    row = (reference if plain else candidate)["checks"][leg]["ran"]
+                    row.update(change)
+                    with self.subTest(plain=plain, leg=leg, change=change):
+                        self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+
     def test_p0_rejects_incomparable_origins_and_unfinished_pages(self):
         for leg in ("served", "simulated"):
             for plain in (False, True):

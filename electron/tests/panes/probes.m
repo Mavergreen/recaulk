@@ -159,16 +159,28 @@ static void p0(void) {
         [[window contentView] addSubview:view];
         NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:
             [NSString stringWithFormat:@"%@/p0/page.html?http=%@&loop=%@&leg=%@", origin, httpOrigin, loopOrigin, leg]]];
+        double began = paneNow();
         if (![leg isEqual:@"simulated"]) [view loadRequest:request];
         else if (html && [view respondsToSelector:@selector(loadSimulatedRequest:responseHTMLString:)])
             [view loadSimulatedRequest:request responseHTMLString:html];
-        // script, frame, loopback script, image, fetch and XHR
-        paneUntil(5000, ^BOOL { return [paneEvaluate(view, @"window.p0 ? window.p0.settled : 0", world) doubleValue] >= 6; });
+        // In run 52322622488 the control page was present at the sample with no callbacks yet.
+        // Poll for 11 + 8 + 8 seconds. Individual evaluations can overrun the polls.
+        // The independent 36-second watchdog still ends a stalled measurement as incomplete.
+        __block double firstSeen = -1;
+        paneUntil([leg isEqual:@"control"] ? 11000 : 8000, ^BOOL {
+            id count = paneEvaluate(view, @"window.p0 ? window.p0.settled : -1", world);
+            if (![count isKindOfClass:[NSNumber class]] || [count intValue] < 0) return NO;
+            if (firstSeen < 0) firstSeen = paneNow() - began;
+            return [count intValue] >= 6;
+        });
         paneSpin(500);
-        paneCheck(leg, @{@"loaded": @([paneEvaluate(view, @"!!window.p0", world) boolValue]),
+        id sample = parsed(paneEvaluate(view, @"JSON.stringify(window.p0 || null)", world));
+        paneCheck(leg, @{@"loaded": @([sample isKindOfClass:[NSDictionary class]]),
+                         @"firstSeenMs": firstSeen < 0 ? [NSNull null] : paneTenth(firstSeen),
+                         @"sampleMs": paneTenth(paneNow() - began),
                          @"challenged": @(loader->challenged), @"error": orNull(loader->failure),
                          @"address": orNull(paneEvaluate(view, @"location.protocol + ' ' + isSecureContext", world)),
-                         @"ran": parsed(paneEvaluate(view, @"JSON.stringify(window.p0 || null)", world))});
+                         @"ran": sample});
         [view _close];
         [view removeFromSuperview];
         [view release];

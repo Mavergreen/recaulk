@@ -5,30 +5,43 @@
 'use strict';
 (function () {
   var q = {}, seen = {script: false, frame: false, fetch: false, xhr: false, image: false, loopback: false, settled: 0};
+  seen.startedMs = Math.round(performance.now());
+  Object.defineProperty(seen, 'observedMs', {
+    enumerable: true, get: function () { return Math.round(performance.now()) - seen.startedMs; }
+  });
+  seen.timing = {script: null, frame: null, fetch: null, xhr: null, image: null, loopback: null};
+  // A callback can report an error. Only the checks below and the page scripts say what ran.
+  function finish(part, event) {
+    if (seen.timing[part]) return;
+    seen.timing[part] = {event: event, ms: Math.round(performance.now()) - seen.startedMs};
+    seen.settled++;
+  }
   location.search.slice(1).split('&').forEach(function (p) { p = p.split('='); q[p[0]] = decodeURIComponent(p[1]); });
   var url = function (origin, file) { return origin + '/p0/' + file + '?leg=' + q.leg; };
   seen.origin = location.origin;
   seen.target = q.http;
   window.p0 = seen;
   window.addEventListener('message', function (e) { if (e.data === 'frame ran') seen.frame = true; });
-  function add(name, attributes) {
+  function add(part, name, attributes) {
     var e = document.createElement(name);
-    e.onload = e.onerror = function () { seen.settled++; };
+    e.onload = function () { finish(part, 'load'); };
+    e.onerror = function () { finish(part, 'error'); };
     for (var a in attributes) e[a] = attributes[a];
     document.body.appendChild(e);
     return e;
   }
-  add('script', {src: url(q.http, 'script.js')});
-  add('iframe', {src: url(q.http, 'frame.html')});
-  add('script', {src: url(q.loop, 'loopback.js')});
-  var image = add('img', {src: url(q.http, 'image.svg')});
+  add('script', 'script', {src: url(q.http, 'script.js')});
+  add('frame', 'iframe', {src: url(q.http, 'frame.html')});
+  add('loopback', 'script', {src: url(q.loop, 'loopback.js')});
+  var image = add('image', 'img', {src: url(q.http, 'image.svg')});
   image.addEventListener('load', function () { seen.image = image.naturalWidth > 0; });
   fetch(url(q.http, 'data.txt')).then(function (r) { return r.text(); }).then(function (text) {
     seen.fetch = text.indexOf('p0 data') === 0;
-  }).catch(function () {}).then(function () { seen.settled++; });
+    finish('fetch', 'response');
+  }).catch(function () { finish('fetch', 'error'); });
   var x = new XMLHttpRequest();
-  x.onloadend = function () { seen.settled++; };
+  x.onloadend = function () { finish('xhr', 'loadend'); };
   x.onload = function () { seen.xhr = x.responseText.indexOf('p0 data') === 0; };
-  try { x.open('GET', url(q.http, 'xhr.txt')); x.send(); } catch (e) { seen.settled++; }
+  try { x.open('GET', url(q.http, 'xhr.txt')); x.send(); } catch (e) { finish('xhr', 'throw'); }
 })();
 </script></body></html>

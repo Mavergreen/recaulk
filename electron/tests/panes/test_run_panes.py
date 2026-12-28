@@ -435,6 +435,13 @@ class ServersTest(unittest.TestCase):
         self.assertEqual(want, self.get(secure + "/p0/page.html?leg=served")[1])
 
 
+class PageTest(unittest.TestCase):
+    def test_p0_timing(self):
+        if NODE is None and not os.environ.get("CI"):
+            self.skipTest("no node")
+        subprocess.check_call([NODE, os.path.join(HERE, "test_p0.js")])
+
+
 class OverlapTest(unittest.TestCase):
     def test_overlap(self):
         if NODE is None and not os.environ.get("CI"):

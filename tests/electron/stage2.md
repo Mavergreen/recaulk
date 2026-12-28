@@ -182,6 +182,20 @@ from the last byte written. Running
 four tests, including a byte comparison with a slow reader. A guest
 run with this writer remains UNVERIFIED.
 
+The local probe now records `firstSeenMs` and `sampleMs` from the host
+request and `startedMs` from the page's performance clock. Each resource's
+`timing` records the first callback and its milliseconds since the page
+script started. A null entry means no callback by `observedMs`. A load
+event alone does not prove the script ran. The control gets 11 seconds
+of polling and the two HTTPS pages get eight each. The existing
+36-second watchdog still ends an overrun as incomplete.
+
+`sh tests/electron/panes-build.sh` printed `panes-build OK`.
+`node electron/tests/panes/test_p0.js` printed `P0 timing OK` with simulated
+callbacks. Replaying both 52299282118 and 52322622488 with the updated
+judge gave identical summary lines to their original judgments. Guest
+timings with the new instrumentation remain UNVERIFIED.
+
 ### Facts
 
 The judge reported `stage2-facts: INCOMPLETE`. The fresh user check passed.

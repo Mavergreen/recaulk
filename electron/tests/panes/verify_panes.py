@@ -730,12 +730,43 @@ def missing_control(report):
     return [part for part in P0_PARTS if ran.get(part) is not True]
 
 
+def pending_resources(checks, leg):
+    # Reports through 52322622488 only had the aggregate count. A timed report
+    # must supply the timings on all three pages, including the HTTP control.
+    fields = ("startedMs", "observedMs", "timing")
+    pages = [checks.get(name) for name in ("control", "served", "simulated")]
+    if not any("sampleMs" in row or "firstSeenMs" in row or
+               (isinstance(row.get("ran"), dict) and any(key in row["ran"] for key in fields))
+               for row in pages if isinstance(row, dict)):
+        return []
+    row = checks.get(leg)
+    ran = row.get("ran") if isinstance(row, dict) else None
+    if not isinstance(ran, dict):
+        return ["page"]
+    if any(type(ran.get(key)) is not int or ran[key] < 0 for key in ("startedMs", "observedMs")):
+        return ["page timing"]
+    timings = ran["timing"] if isinstance(ran.get("timing"), dict) else {}
+    pending = []
+    for part in P0_PARTS + ("image", "loopback"):
+        entry = timings.get(part)
+        events = {"fetch": ("response", "error"), "xhr": ("loadend", "throw")}.get(part, ("load", "error"))
+        if (not isinstance(entry, dict) or entry.get("event") not in events
+                or type(entry.get("ms")) is not int or not 0 <= entry["ms"] <= ran["observedMs"]):
+            pending.append(part)
+    return pending
+
+
 def judge_p0(report, reports, found):
     checks = report["checks"]
     target = control_target(report)
     if not target:
         found.doubt("control: the named HTTP page did not establish an insecure context")
         return
+    if checks["control"]["ran"].get("settled") != 6:
+        found.doubt("control: unfinished checks")
+    pending = pending_resources(checks, "control")
+    if pending:
+        found.doubt("control: pending " + ", ".join(pending))
     missing = missing_control(report)
     if missing:
         found.doubt("control: from an http page, %s did not load" % ", ".join(missing))
@@ -762,6 +793,9 @@ def judge_p0(report, reports, found):
             continue
         if ran.get("settled") != 6 or any(type(ran.get(part)) is not bool for part in P0_PARTS):
             found.doubt("%s: unfinished checks" % leg)
+        pending = pending_resources(checks, leg)
+        if pending:
+            found.doubt("%s: pending %s" % (leg, ", ".join(pending)))
         loaded = p0_loaded(report, leg)
         insecure = [part for part in P0_PARTS if part in loaded]
         if insecure:
@@ -775,6 +809,8 @@ def judge_p0(report, reports, found):
                 page = base_checks.get(leg) or {}
                 seen = page.get("ran") or {}
                 if (base.get("status") == "ok" and control_target(base) == target and not missing_control(base)
+                        and base_checks["control"]["ran"].get("settled") == 6
+                        and not pending_resources(base_checks, "control") and not pending_resources(base_checks, leg)
                         and base_checks.get("machine", {}).get("webkit") == checks["machine"]["webkit"]
                         and page.get("loaded") is True and page.get("address") == "https: true"
                         and seen.get("origin") == ran.get("origin")
