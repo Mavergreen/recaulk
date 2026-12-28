@@ -17,6 +17,7 @@ class Fixtures(unittest.TestCase):
         self.version = '44.12.2'
         self.slug = 'browser-window-default-store'
         self.calls = []
+        self.events = []
         self.change = lambda row: None
 
     def start(self, home, version, cell, slug, step, inputs, limit):
@@ -24,7 +25,7 @@ class Fixtures(unittest.TestCase):
         row = dict(fixture=slug, step=step, electron=version, claims={}, controls={}, notes={}, error=None)
         row['controls' if step == 1 else 'claims']['value'] = dict(got=step, want='ignore')
         self.change(row)
-        return 0, ['noise', '{"fixture":' + json.dumps(slug) + ',' + json.dumps(row)[1:]]
+        return 0, ['noise', '{"fixture":' + json.dumps(slug) + ',' + json.dumps(row)[1:]], self.events
 
     def run_one(self):
         return driver.one(self.start, self.version, self.cell, self.slug, 2, 100, lambda: 1)
@@ -82,6 +83,15 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(data['claims']['its opener'], {'got': 'http://127.0.0.1:1/page.html'})
         origin[0] = 'http://somewhere:7890/page.html'
         self.assertRaises(ValueError, driver.one, *args)
+
+    def test_popup_observations_come_from_the_host(self):
+        self.events = [dict(kind='launched'), dict(kind='configuration-created', creation='browser-window'),
+                       dict(kind='configuration-created', creation='window-open'),
+                       dict(kind='configuration-refused', creation='window-open')]
+        self.change = lambda row: row.update(popup_events=['app report'])
+        result = driver.one(self.start, self.version, self.table['cells'][-1],
+                            'browser-window-popup-asks-webviewtag', 1, 100, lambda: 1)
+        self.assertEqual(result['popup_events'], self.events[2:])
 
     def test_timeout(self):
         self.assertRaises(ValueError, driver.one, self.start, self.version, self.cell, self.slug, 2, 1, lambda: 1)

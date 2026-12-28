@@ -86,6 +86,19 @@ def judge(cell, genuine, answers, known):
                 result = 'INCOMPLETE'
             if result == 'FAIL':
                 return 'FAIL ' + slug
+            if result == 'PASS' and slug == 'browser-window-popup-asks-webviewtag':
+                # The app reports no child even when window.open throws. Require the host's
+                # successful control and its explicit refusal of the second request, in order.
+                expected = [{'kind': 'configuration-created', 'creation': 'window-open', 'class': 'A1-sandboxed'},
+                            {'kind': 'configuration-refused', 'creation': 'window-open', 'reason': 'no-class',
+                             'preferences': ['webviewTag'], 'attribute': None}]
+                events = answers[slug].get('popup_events')
+                if (isinstance(events, list) and len(events) == 2 and events[0] == expected[0]
+                        and isinstance(events[1], dict) and events[1].get('kind') == 'configuration-created'
+                        and events[1].get('creation') == 'window-open'):
+                    return 'FAIL ' + slug
+                if events != expected:
+                    result = 'INCOMPLETE'
             if result != 'PASS':
                 missing.append(slug)
     return 'INCOMPLETE ' + ', '.join(missing) if missing else 'PASS'

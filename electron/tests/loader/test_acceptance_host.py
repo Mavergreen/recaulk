@@ -299,6 +299,20 @@ class Host(unittest.TestCase):
             if options != "{}":
                 self.assertEqual(lines[-1], refused("nodeIntegration", creation="window-open"), self.said)
 
+    def test_a3_popup_refusal_names_the_preference(self):
+        child = dict(recorded(POPUP, cls=t.A1, preload=t.PRELOAD, webviewTag=False),
+                     handlers=dict(POPUP["handlers"], window_open=t.receipts.record(True)))
+        lines = self.run_app("""
+          const opener = new BrowserWindow(page({ webviewTag: true }));
+          opener.webContents.setWindowOpenHandler(() => ({
+            action: 'allow', overrideBrowserWindowOptions: page({ webviewTag: true })
+          }));
+          opener.loadURL('test:open').catch(() => {});
+          await wait(500);
+        """, recorded(cls=t.A3, webviewTag=True), child, env={"ENGINE_CHILDREN": "1"})
+        self.assertEqual([e for e in lines if e["kind"].startswith("configuration-")],
+                         [created(t.A3), refused("webviewTag", creation="window-open")], self.said)
+
     def test_what_a_window_open_handler_gives_is_checked(self):
         """The receipt's handlers are what the app had: one for windows that a page opens."""
         handler = "window.webContents.setWindowOpenHandler(() => ({ action: 'allow', overrideBrowserWindowOptions: { webPreferences: %s } }));"

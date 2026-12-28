@@ -80,11 +80,30 @@ class RecordedInputs(unittest.TestCase):
                     claim['got'] = claim['want'] if 'want' in claim else claim['one_of'][0]
                 if slug == 'browser-window-default-store':
                     answer['inputs'] = {'token': answer['controls']['it is written']['got']['cookie']}
+                elif slug == 'browser-window-popup-asks-webviewtag':
+                    answer['popup_events'] = [
+                        {'kind': 'configuration-created', 'creation': 'window-open', 'class': 'A1-sandboxed'},
+                        {'kind': 'configuration-refused', 'creation': 'window-open', 'reason': 'no-class',
+                         'preferences': ['webviewTag'], 'attribute': None}]
                 elif slug in ('window-open-bridge', 'window-open-page'):
                     answer['inputs'] = {'port': int(answer['claims']['its opener']['got'].split(':')[-1].split('/')[0])}
             for reference in (a, b):
                 self.assertEqual(final_cells.judge(cell, reference, answers, known), 'PASS', cell)
             for slug, answer in answers.items():
+                if slug == 'browser-window-popup-asks-webviewtag':
+                    events = answer.pop('popup_events')
+                    self.assertTrue(final_cells.judge(cell, a, answers, known).startswith('INCOMPLETE'))
+                    for bad in ([], events[:1], events[1:], events[::-1], events * 2,
+                                [events[0], dict(events[1], preferences=['partition'])]):
+                        answer['popup_events'] = bad
+                        self.assertTrue(final_cells.judge(cell, a, answers, known).startswith('INCOMPLETE'))
+                    answer['popup_events'] = [events[0], events[0]]
+                    self.assertEqual(final_cells.judge(cell, a, answers, known), 'FAIL ' + slug)
+                    del answer['popup_events']
+                    answer['claims']['a popup that asks for webviewTag']['got'] = 'opened'
+                    self.assertEqual(final_cells.judge(cell, a, answers, known), 'FAIL ' + slug)
+                    answer['claims']['a popup that asks for webviewTag']['got'] = 'refused'
+                    answer['popup_events'] = events
                 if 'inputs' not in answer or not slug.startswith(cell['kind'] + '-'):
                     continue
                 original = copy.deepcopy(answer)
@@ -95,8 +114,9 @@ class RecordedInputs(unittest.TestCase):
                     claim['its opener']['got'] = 'http://127.0.0.1:1/page.html'
                 self.assertEqual(final_cells.judge(cell, a, answers, known), 'FAIL ' + slug)
                 answers[slug] = original
-                del original['inputs']
+                inputs = original.pop('inputs')
                 self.assertTrue(final_cells.judge(cell, a, answers, known).startswith('INCOMPLETE'))
+                original['inputs'] = inputs
 
 
 if __name__ == '__main__':

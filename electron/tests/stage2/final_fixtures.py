@@ -48,7 +48,7 @@ def one(start, version, cell, slug, launches, end, clock):
             limit = min(40, int(end - clock()))
             if limit <= 0:
                 raise ValueError('fixture deadline reached')
-            code, lines = start(home, version, cell, slug, step, inputs, limit)
+            code, lines, events = start(home, version, cell, slug, step, inputs, limit)
             row = answer(code, lines, version, slug, step)
             # checks.js defaultStore writes on the first launch and reads on the second.
             # Validate the phase before merging observations across the two processes.
@@ -57,6 +57,10 @@ def one(start, version, cell, slug, launches, end, clock):
                     raise ValueError('expected only storage controls before relaunch')
                 if step == 2 and (not row['claims'] or row['controls']):
                     raise ValueError('expected only storage claims after relaunch')
+            if slug == 'browser-window-popup-asks-webviewtag':
+                result['popup_events'] = [event for event in events
+                                          if event.get('creation') == 'window-open'
+                                          and event['kind'] in ('configuration-created', 'configuration-refused')]
             if slug in ('window-open-bridge', 'window-open-page'):
                 # checks.js uses serve() here, ignoring the requested port. Take only
                 # the server's bound port from page(site), never from the page's reply.
@@ -131,4 +135,4 @@ def start(home, version, cell, slug, step, inputs, limit):
     events = [json.loads(line)['event'] for line in loader.lines(log)]
     if [event['kind'] for event in events].count('launched') != 1 or not configured(events, cell):
         raise ValueError('missing launch or configuration for ' + cell['class'])
-    return code, lines
+    return code, lines, events
