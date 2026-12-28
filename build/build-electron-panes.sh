@@ -2,8 +2,8 @@
 # platform: host-agnostic -- clang22 and the pinned 10.9 SDK on any host
 # spec: electron/tests/panes/run_panes.py -- the browser-pane probes, which nothing ships
 #   usage: sh build/build-electron-panes.sh OUTDIR
-#          OUTDIR/panes.app, OUTDIR/panes-plist.app   the probes: a main executable linked as the converted apps'
-#                              launcher is, which loads panes.dylib from beside itself. They differ in Info.plist: the
+#          OUTDIR/panes.app, OUTDIR/panes-plist.app   the probes: a main executable stating SDK 10.9,
+#                              which loads panes.dylib from beside itself. They differ in Info.plist: the
 #                              second asks Aqua WebKit for BlockOrUpgradeMixedContent alone
 #          OUTDIR/pages, OUTDIR/*.py, OUTDIR/tls.js   what they load, the driver, the servers and the verifier
 set -eu
@@ -18,8 +18,7 @@ S="$ROOT/electron/tests/panes"
 D="$(mktemp -d "${TMPDIR:-/tmp}/electron-panes.XXXXXX")"
 trap 'rm -rf "${D:?}"' EXIT
 
-# spec: build/build-electron-launcher.sh (branch electron-launcher) -- its flags, but for the dlopen'd library's name and
-#       the POSIX extras this file does not need; WebKit reads the SDK version the linker writes into this executable
+# spec: tests/electron/panes-build.sh -- keep the original probe flags. WebKit reads the SDK version the linker writes into this executable
 env -i PATH=/usr/bin:/bin "$CC" --no-default-config --target=x86_64-apple-macos10.9 -mmacosx-version-min=10.9 \
   -isysroot "$SDKROOT" -std=c99 -Os -g0 -Wall -Wextra -Werror -pedantic \
   -fuse-ld=lld "--ld-path=$(dirname "$CC")/ld64.lld" -Wl,-headerpad,0x400 -Wl,-dead_strip -Wl,-x \

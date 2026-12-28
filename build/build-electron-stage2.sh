@@ -3,7 +3,7 @@
 # spec: electron/tests/stage2/run_facts.py -- the programs that measure WebKit for the WKWebView engine, which nothing ships
 #   usage: sh build/build-electron-stage2.sh OUTDIR
 #          OUTDIR/facts-a.app, OUTDIR/facts-b.app   one program in two bundles, dev.mavergreen.recaulk.facts.a and .b: a main
-#                              executable linked as the converted apps' launcher is, which loads facts.dylib from beside itself
+#                              executable stating SDK 10.9, which loads facts.dylib from beside itself
 #          OUTDIR/poster       the program that posts clicks and drags
 #          OUTDIR/js           the runtime's world scripts, when electron/runtime/js has them: F1, F2, F3, F5 and F14 need them, and
 #                              selection.py refuses stage2-facts in a build without them
@@ -20,7 +20,7 @@ S="$ROOT/electron/tests/stage2"
 D="$(mktemp -d "${TMPDIR:-/tmp}/electron-stage2.XXXXXX")"
 trap 'rm -rf "${D:?}"' EXIT
 
-# spec: build/build-electron-panes.sh -- the launcher's flags: WebKit reads the SDK version the linker writes into this executable
+# spec: build/build-electron-panes.sh -- preserve the original probe flags. WebKit reads the SDK version the linker writes into this executable
 env -i PATH=/usr/bin:/bin "$CC" --no-default-config --target=x86_64-apple-macos10.9 -mmacosx-version-min=10.9 \
   -isysroot "$SDKROOT" -std=c99 -Os -g0 -Wall -Wextra -Werror -pedantic \
   -fuse-ld=lld "--ld-path=$(dirname "$CC")/ld64.lld" -Wl,-headerpad,0x400 -Wl,-dead_strip -Wl,-x \

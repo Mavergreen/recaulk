@@ -48,6 +48,7 @@ print("%s %s" % (verify.AQUA_WEBKIT, verify.AQUA_WEBKIT_MAPPED))' "$OUT/probes")
 cp -R "$S/pages" "$OUT/probes/pages"
 sh "$ROOT/build/build-electron-panes.sh" "$OUT/probes/panes"
 sh "$ROOT/build/build-electron-stage2.sh" "$OUT/probes/stage2"
+sh "$ROOT/build/build-electron-launcher.sh" "$OUT/probes/stage2/launcher"
 
 # spec: electron/tests/baseline/CMakeLists.txt -- the host is upstream's own code, so it takes neither clang22's
 #       default config nor Recaulk; configured as build/build-updater.sh configures its CMake build

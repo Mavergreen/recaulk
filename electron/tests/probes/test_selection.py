@@ -170,6 +170,21 @@ class SelectionTest(Case):
         self.assertEqual(self.said("stage0"), ["stage0", "its arguments", self.ALL, "1", "", "", "", "", ""])
         self.assertEqual(self.said("stage2-facts"), ["stage2-facts", "its arguments", "", "", "", "", "", "1800", "1"])
 
+    def test_acceptance_deadlines(self):
+        # Exercise the shipped wrappers without running a guest program.
+        self.write("probes/baseline/bound.py",
+                   'import os, sys\nassert sys.argv[1] == os.environ["SECONDS_EXPECTED"]\nsys.exit(124)\n')
+        for script, name, seconds, args in (
+                ("stage2/guest-stage2.sh", "stage2-final", "4500", []),
+                ("baseline/guest-webkit1-suites.sh", "webkit1-suites", "1500", ["prepared"])):
+            wrapper = os.path.join(self.probes, script)
+            shutil.copy(os.path.join(HERE, "..", script), wrapper)
+            run = subprocess.run(["sh", wrapper] + args, env=dict(self.env, SECONDS_EXPECTED=seconds),
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+            self.assertEqual(run.returncode, 124, run.stdout)
+            self.assertIn(name + ": INCOMPLETE exceeded " + seconds + " seconds", run.stdout)
+            self.assertNotIn("STAGE2-FINAL completed", run.stdout)
+
     def test_acceptance_bounds(self):
         names = ("stage2-final", "webkit1-suites")
         code, out, err = self.plan(*names)

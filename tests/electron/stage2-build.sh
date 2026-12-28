@@ -1,6 +1,6 @@
 #!/bin/sh
 # platform: host-agnostic -- reads a build; runs none of it, because the programs open windows, post clicks and store things
-# spec: build/build-electron-stage2.sh -- what the guest gets is whole, its main executable says SDK 10.9 as the launcher's does,
+# spec: build/build-electron-stage2.sh -- what the guest gets is whole, its main executable says SDK 10.9,
 #       and the two bundles differ in their identifiers alone
 #   usage: sh tests/electron/stage2-build.sh DIR    (tests/electron/probes-build.sh runs it on OUTDIR/probes/stage2)
 #          sh tests/electron/stage2-build.sh        builds one first, and removes it

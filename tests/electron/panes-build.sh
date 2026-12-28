@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: host-agnostic -- reads a build; runs none of it, because the probes open windows and take the keyboard
-# spec: build/build-electron-panes.sh -- what the guest gets is whole, its main executable says SDK 10.9 as the launcher's
-#       does, and the modes it accepts are those run_panes.py runs and verify_panes.py judges
+# spec: build/build-electron-panes.sh -- what the guest gets is whole, its main executable says SDK 10.9,
+#       and the modes it accepts are those run_panes.py runs and verify_panes.py judges
 #   usage: sh tests/electron/panes-build.sh DIR    (tests/electron/probes-build.sh runs it on OUTDIR/probes/panes)
 #          sh tests/electron/panes-build.sh        builds one first, and removes it
 set -eu
@@ -26,7 +26,7 @@ for app in panes panes-plist; do
   for f in panes panes.dylib; do
     b="$1/$app.app/Contents/MacOS/$f"
     [ -f "$b" ] || { bad "the build has no $app.app $f"; continue; }
-    # spec: build/build-electron-launcher.sh (branch electron-launcher) -- WebKit's RuntimeApplicationChecksCocoa.mm turns behaviours on by the SDK named here
+    # spec: electron/launcher/README.md -- WebKit's RuntimeApplicationChecksCocoa.mm turns behaviours on by the SDK named here
     got="$("$CL/bin/llvm-otool" -l "$b" | awk '$1 == "cmd" { min = ($2 == "LC_VERSION_MIN_MACOSX") } min && ($1 == "version" || $1 == "sdk") { printf "%s ", $2 }')"
     [ "$got" = "10.9 10.9 " ] || bad "$app.app's $f says version and SDK '$got', not 10.9 for both"
     cmp -s "$b" "$1/panes.app/Contents/MacOS/$f" || bad "the two bundles' $f differ"

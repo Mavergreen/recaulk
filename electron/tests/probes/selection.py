@@ -14,6 +14,8 @@ one of
                  beside stage0 a slow guest may leave out p8:spi, and then the verdict is INCOMPLETE
   node           stage 4's run A. Its programs are not written yet; "node" below says what they must be
   stage2-facts   what WebKit does for the WKWebView engine (stage2/run_facts.py), as the fresh user
+  stage2-final   Stage 2 acceptance checks as the fresh user (stage2/run_final.py)
+  webkit1-suites the upstream suites once on WebKit1 as the fresh user (baseline/guest-webkit1-suites.sh)
 or selftest or session, the two of verify.py's modes that have a verdict without the others: it judges none of the rest, nor
 the suites, in a log that lacks session's report. Several may be named, if their time limits fit in the job together.
 One of FRESH runs only with others of FRESH: the job then restarts the guest logged in as a user it has just made

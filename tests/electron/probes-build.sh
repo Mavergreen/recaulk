@@ -34,13 +34,19 @@ for f in wkprobe probes/suites probes/selection.py probes/judge.py probes/guest-
          probes/baseline/trace-hooks probes/baseline/trace-hooks-bare probes/baseline/trace_hooks.py \
          probes/unit/download_race probes/unit/window_race probes/unit/main_process probes/unit/engine probes/unit/wk_bridge probes/unit/wk_loads probes/unit/wk_panels probes/unit/host probes/unit/store_identifier \
          probes/baseline/guest-webkit1-suites.sh probes/unit/engine-cases.txt probes/stage2/guest-stage2.sh \
-         probes/stage2/run_final.py probes/stage2/verify_final.py probes/stage2/final_stores.py probes/stage2/fact_server.py probes/stage2/pages/store.html probes/stage2/pages/worker.js probes/stage2/allowed-blocks.json \
+         probes/stage2/launcher probes/stage2/run_final.py probes/stage2/verify_final.py probes/stage2/final_stores.py probes/stage2/fact_server.py probes/stage2/pages/store.html probes/stage2/pages/worker.js probes/stage2/allowed-blocks.json \
          probes/unit/run-unit.sh probes/unit/slow_server.py probes/baseline/guest-stage1.sh \
          probes/baseline/stage1.py probes/baseline/bound.py probes/baseline/trace_compare.py \
          probes/baseline/check/expected/varying-lanes.txt probes/baseline/refactored/runtime/js/codec.js \
          probes/baseline/refactored/tests/app/main.js; do
   [ -f "$OUT/$f" ] || bad "the build has no $f"
 done
+
+# spec: stage2/verify_final.py -- import from the guest package alone, then reject an empty log.
+status=0
+python3 -B "$OUT/probes/stage2/verify_final.py" /dev/null > "$D/empty" || status=$?
+[ "$status" = 1 ] && grep -qx 'named-stores: INCOMPLETE' "$D/empty" &&
+  [ "$(tail -1 "$D/empty")" = 'stage2-final: INCOMPLETE' ] || bad "incomplete Stage 2 verifier or wrong verdict on an empty log"
 
 # spec: build/build-electron-probes.sh -- BINARY is x86_64 for 10.9 and loads only what 10.9 provides
 for_mavericks() {
@@ -76,6 +82,9 @@ done
 for_mavericks "$OUT/probes/panes/panes.app/Contents/MacOS/panes.dylib"
 for_mavericks "$OUT/probes/stage2/facts-a.app/Contents/MacOS/facts.dylib"
 for_mavericks "$OUT/probes/stage2/poster"
+for_mavericks "$OUT/probes/stage2/launcher"
+digest=$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$OUT/probes/stage2/launcher")
+grep -q "^$digest " electron/launcher/launcher.sha256 || bad "unreviewed Stage 2 launcher $digest"
 for_mavericks "$P"
 grep -q '^/System/Library/Frameworks/WebKit\.framework/' "$D/dylibs" || bad "wkprobe does not link WebKit"
 
