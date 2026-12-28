@@ -91,7 +91,7 @@ lane only, the disposable 10.9.5 guest adds a tagged mapping for
 `p0.recaulk.test` to its hosts file. Cleanup removes that entry if it
 is still at the end. If another writer has appended data, cleanup
 reports failure and leaves the file intact. The packet filter stays
-in force. The server waits up to three seconds for the name to resolve
+in force. The local server now waits up to 15 seconds for the name to resolve
 exclusively to `127.0.0.1`. Failure leaves the other probes available.
 
 For each setting, the page must report an insecure HTTP context on
@@ -121,6 +121,28 @@ timeout from a lookup error or an unexpected address. The log also
 does not confirm the hosts entry was added. The local driver now
 reports setup and resolver outcomes separately. The cause and WebKit's
 classification of the origin remain UNVERIFIED. No class is enabled.
+
+[Run 52299282118](https://github.com/Mavergreen/recaulk/actions/runs/52299282118)
+at `594e947` separated guest setup from lookup. Replay on that checkout with
+
+```sh
+gh api --allow-escape-sequences repos/Mavergreen/recaulk/actions/jobs/161755080880/logs > lookup.log
+grep -E 'guest-run: added p0|pane_server: p0|panes: origins' lookup.log
+python3 -B electron/tests/probes/judge.py lookup.log
+```
+
+At 13:27:02.982 UTC the guest reported `added p0.recaulk.test`.
+At 13:27:06.419 the server reported `timed out after 3 s`. The loopback
+server used port 52044. Both named origins were null and all three P0
+settings were INCONCLUSIVE. The separate overlay verdict was FAIL.
+P2b missed a release after a held press and P4 failed Tab traversal.
+
+The lookup deadline prevented this measurement. The cause of the delay
+and the eventual address set remain UNVERIFIED. The local driver now
+logs elapsed time and allows 15 seconds within the existing 20-second
+server startup limit. A simulated 3.2-second loopback answer failed the
+old check and passed the new one. The exclusive IPv4 loopback requirement
+and guest packet filter are unchanged.
 
 ### Facts
 

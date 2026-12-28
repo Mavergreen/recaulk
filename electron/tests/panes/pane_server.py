@@ -12,6 +12,7 @@ import socket
 import ssl
 import sys
 import threading
+import time
 
 try:
     from BaseHTTPServer import HTTPServer
@@ -24,8 +25,10 @@ except ImportError:
     from urllib.parse import unquote
 
 
-def control_name(lookup=socket.getaddrinfo, timeout=3):
-    # Only P0 needs this name. Never spend the server startup budget on DNS.
+def control_name(lookup=socket.getaddrinfo, timeout=15):
+    # Run 52299282118 exhausted 3 s. Keep 5 of run_panes.py's 20 s for startup.
+    clock = getattr(time, "monotonic", time.time)
+    began = clock()
     name = "p0.recaulk.test"
     result = []
 
@@ -48,7 +51,7 @@ def control_name(lookup=socket.getaddrinfo, timeout=3):
         answer, detail = result[0]
     else:
         answer, detail = None, "resolver exited without a result"
-    sys.stderr.write("pane_server: %s %s\n" % (name, detail))
+    sys.stderr.write("pane_server: %s %s (elapsed %.3f s)\n" % (name, detail, clock() - began))
     return answer
 
 

@@ -285,6 +285,20 @@ class ServersTest(unittest.TestCase):
         finally:
             release.set()
 
+    def test_slow_loopback_answer_inside_server_startup(self):
+        import pane_server
+        from contextlib import redirect_stderr
+        from io import StringIO
+
+        def delayed(host, port):
+            time.sleep(3.2)
+            return [(None, None, None, "", ("127.0.0.1", port))]
+
+        with redirect_stderr(StringIO()) as log:
+            self.assertEqual(pane_server.control_name(delayed), "p0.recaulk.test")
+        self.assertIn("addresses 127.0.0.1", log.getvalue())
+        self.assertIn("elapsed", log.getvalue())
+
     def test_resolver_evidence(self):
         from contextlib import redirect_stderr
         from io import StringIO
