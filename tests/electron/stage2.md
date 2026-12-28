@@ -264,6 +264,48 @@ the frame callback remained pending and none of the six loads succeeded.
 P0 therefore still fails in plain mode and is inconclusive for both
 settings. What prevented the HTTP requests remains UNVERIFIED.
 
+### P0 with a second HTTP document at the same origin
+
+[Run 52380107844](https://github.com/Mavergreen/recaulk/actions/runs/52380107844)
+used `537796a`. Replaying the guest job returned 1. P0 was FAIL for
+plain and INCONCLUSIVE for plist and spi. The overlay failed P2b and P4.
+
+```sh
+gh api --allow-escape-sequences repos/Mavergreen/recaulk/actions/jobs/162036232553/logs > document.log
+python3 -B electron/tests/probes/judge.py document.log
+grep -E 'ELECTRON-PANE p0:|P0 HTTP control' document.log
+```
+
+All three HTTP controls reported an insecure context, reached the final
+inline script and recorded six launches without a setup error. The HTTP
+server saw the document but none of its subresource requests.
+
+| Variant | Observed for | Navigation responseEnd | DOMContentLoaded | State | Callbacks |
+| --- | ---: | ---: | --- | --- | ---: |
+| plain | 11,286 ms | 0 ms | no | loading | 0/6 |
+| plist | 11,290 ms | 0 ms | no | loading | 0/6 |
+| spi | 11,259 ms | 44 ms | yes | interactive | 0/6 |
+
+Only in plain mode, after the three required checks, the probe supplied
+the same HTML with `loadSimulatedRequest:responseHTMLString:` at the
+same `http://p0.recaulk.test:52036` origin in a fresh view. The page
+reported `http: false` again. The servers recorded all six requests with
+the separate `httpReplay` tag. All six succeeded within 57 ms. Direct
+retrieval from Python after all the pane checks matched the page on both
+the named server and the numeric loopback server.
+
+This narrows the stall to the tested document load path. The plain replay
+shows that this insecure origin can load the resources. It supplies no
+evidence for either setting. The spi result also shows that reaching
+DOMContentLoaded alone was insufficient. A zero responseEnd does not
+establish that the server failed to finish the response.
+
+Plain served HTTPS loaded all six resources within 80 ms. On both HTTPS
+pages with each setting, five callbacks arrived without a successful
+load. The frame callback was still missing after eight seconds. The
+reason remains UNVERIFIED. Neither the HTTP replay nor silence from
+the frame counts as evidence of enforcement.
+
 ### Facts
 
 The judge reported `stage2-facts: INCOMPLETE`. The fresh user check passed.
@@ -686,6 +728,20 @@ is UNVERIFIED. This exception leaves Keychain isolation unverified.
 Guest execution remains UNVERIFIED. The insecure-content check needs
 a working HTTPS control. The current session implementation ignores
 setCertificateVerifyProc. P0 also remains inconclusive.
+
+### Local fixture checks on 2026-12-28
+
+On 10.9.5 with Node 24.24.0, `sh tests/electron-fixture-flows.sh` under
+a sandbox denying IP networking passed 30 tests. The stand-in carries
+HTTP and TLS over Unix sockets and preserves the origins seen by each
+page. This check exercises fixture logic only.
+
+The Run C verifier checks the reference and positive controls first.
+A wrong claim then fails the fixture even when another claim is missing.
+A missing claim alone leaves it incomplete. Duplicate JSON fields and
+nonfinite numbers invalidate the observation. Both Python 2.7 and 3
+passed the 79 local acceptance checks. The packaged verifier reported
+INCOMPLETE for an empty log and FAIL for a recorded host failure.
 
 ### A3 embedder
 
