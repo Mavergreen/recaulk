@@ -363,6 +363,13 @@ class VerdictTest(unittest.TestCase):
                     with self.subTest(plain=plain, leg=leg, change=change):
                         self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
 
+    def test_http_replay_cannot_supply_a_control_or_count_as_a_secure_hit(self):
+        candidate = p0(hits=("/p0/script.js?leg=httpReplay",))
+        candidate["checks"]["httpReplay"] = dict(p0()["checks"]["control"])
+        self.assertKind("PASS", candidate)
+        candidate["checks"]["control"]["ran"]["script"] = False
+        self.assertKind("INCONCLUSIVE", candidate, "from an http page")
+
     def test_p0_page_milestones_cannot_substitute_for_resource_completion(self):
         for plain in (False, True):
             candidate, reference = p0(), p0(secure=ALL, variant="plain")

@@ -452,9 +452,12 @@ class PageTest(unittest.TestCase):
         # Compare with 52339404059, which tried the insecure control first.
         with open(os.path.join(HERE, "probes.m")) as source:
             probe = source.read().split("static void p0(void) {", 1)[1].split("paneFinish(@\"ok\"", 1)[0]
-        self.assertIn('for (NSString *leg in @[@"served", @"control", @"simulated"])', probe)
+        self.assertIn('for (NSString *leg in @[@"served", @"control", @"simulated", @"httpReplay"])', probe)
         self.assertIn('[leg isEqual:@"control"] ? 11000 : 8000', probe)
         self.assertIn('[leg isEqual:@"served"] ? httpsOrigin', probe)
+        self.assertIn('!plainVariant || !stalled || paneNow() >= (paneSeconds - 20) * 1000', probe)
+        self.assertIn('if (![leg isEqual:@"simulated"] && !replay)', probe)
+        self.assertIn('replay ? 3000', probe)
 
     def test_p0_timing(self):
         if NODE is None and not os.environ.get("CI"):
