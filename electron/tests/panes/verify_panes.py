@@ -733,7 +733,7 @@ def missing_control(report):
 def pending_resources(checks, leg):
     # Reports through 52322622488 only had the aggregate count. A timed report
     # must supply the timings on all three pages, including the HTTP control.
-    fields = ("startedMs", "observedMs", "timing", "launched", "turnMs", "readyState")
+    fields = ("startedMs", "observedMs", "timing", "launched", "turnMs", "readyState", "setupError")
     pages = [checks.get(name) for name in ("control", "served", "simulated")]
     if not any("sampleMs" in row or "firstSeenMs" in row or
                (isinstance(row.get("ran"), dict) and any(key in row["ran"] for key in fields))
@@ -749,9 +749,11 @@ def pending_resources(checks, leg):
     pending = []
     # Run 52339404059 recorded callbacks only. Newer pages also record
     # which DOM insertions and calls returned before any callback arrived.
-    if any(isinstance(page, dict) and isinstance(page.get("ran"), dict) and
-           any(key in page["ran"] for key in ("launched", "turnMs", "readyState")) for page in pages):
-        if ran.get("launched") != ["script", "frame", "loopback", "image", "fetch", "xhr"]:
+    observations = [page["ran"] for page in pages if isinstance(page, dict) and isinstance(page.get("ran"), dict)]
+    if any(key in item for item in observations for key in ("launched", "turnMs", "readyState", "setupError")):
+        reports_errors = any("setupError" in item for item in observations)
+        if ((reports_errors and ("setupError" not in ran or ran["setupError"] is not None))
+                or ran.get("launched") != ["script", "frame", "loopback", "image", "fetch", "xhr"]):
             pending.append("resource setup")
     for part in P0_PARTS + ("image", "loopback"):
         entry = timings.get(part)

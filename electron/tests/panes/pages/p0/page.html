@@ -26,9 +26,14 @@
     enumerable: true, get: function () { return document.readyState; }
   });
   window.p0 = seen;
-  setTimeout(function () { seen.turnMs = Math.round(performance.now()) - seen.startedMs; }, 0);
-  window.addEventListener('message', function (e) { if (e.data === 'frame ran') seen.frame = true; });
+  seen.setupError = null;
+  var operation = 'timer';
+  function record(error) {
+    seen.setupError = {operation: operation, name: String(error && error.name || 'Error').slice(0, 64),
+      message: String(error && error.message || error).slice(0, 160)};
+  }
   function add(part, name, attributes) {
+    operation = part;
     var e = document.createElement(name);
     e.onload = function () { finish(part, 'load'); };
     e.onerror = function () { finish(part, 'error'); };
@@ -37,19 +42,34 @@
     seen.launched.push(part);
     return e;
   }
-  add('script', 'script', {src: url(q.http, 'script.js')});
-  add('frame', 'iframe', {src: url(q.http, 'frame.html')});
-  add('loopback', 'script', {src: url(q.loop, 'loopback.js')});
-  var image = add('image', 'img', {src: url(q.http, 'image.svg')});
-  image.addEventListener('load', function () { seen.image = image.naturalWidth > 0; });
-  fetch(url(q.http, 'data.txt')).then(function (r) { return r.text(); }).then(function (text) {
-    seen.fetch = text.indexOf('p0 data') === 0;
-    finish('fetch', 'response');
-  }).catch(function () { finish('fetch', 'error'); });
-  seen.launched.push('fetch');
-  var x = new XMLHttpRequest();
-  x.onloadend = function () { finish('xhr', 'loadend'); };
-  x.onload = function () { seen.xhr = x.responseText.indexOf('p0 data') === 0; };
-  try { x.open('GET', url(q.http, 'xhr.txt')); x.send(); seen.launched.push('xhr'); } catch (e) { finish('xhr', 'throw'); }
+  try {
+    setTimeout(function () { seen.turnMs = Math.round(performance.now()) - seen.startedMs; }, 0);
+    operation = 'frame listener';
+    window.addEventListener('message', function (e) { if (e.data === 'frame ran') seen.frame = true; });
+    add('script', 'script', {src: url(q.http, 'script.js')});
+    add('frame', 'iframe', {src: url(q.http, 'frame.html')});
+    add('loopback', 'script', {src: url(q.loop, 'loopback.js')});
+    var image = add('image', 'img', {src: url(q.http, 'image.svg')});
+    image.addEventListener('load', function () { seen.image = image.naturalWidth > 0; });
+    operation = 'fetch';
+    fetch(url(q.http, 'data.txt')).then(function (r) { return r.text(); }).then(function (text) {
+      seen.fetch = text.indexOf('p0 data') === 0;
+      finish('fetch', 'response');
+    }).catch(function () { finish('fetch', 'error'); });
+    seen.launched.push('fetch');
+    operation = 'xhr';
+    var x = new XMLHttpRequest();
+    x.onloadend = function () { finish('xhr', 'loadend'); };
+    x.onload = function () { seen.xhr = x.responseText.indexOf('p0 data') === 0; };
+    operation = 'xhr.open';
+    x.open('GET', url(q.http, 'xhr.txt'));
+    operation = 'xhr.send';
+    x.send();
+    seen.launched.push('xhr');
+  } catch (error) {
+    record(error);
+    if (operation === 'xhr.open' || operation === 'xhr.send') finish('xhr', 'throw');
+    else throw error;
+  }
 })();
 </script></body></html>

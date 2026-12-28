@@ -325,6 +325,16 @@ class VerdictTest(unittest.TestCase):
                     ran["launched"] = missing
                     self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
                 ran["launched"] = launches
+                ran["setupError"] = {"operation": "script", "name": "Error", "message": "stopped"}
+                self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+                ran["setupError"] = None
+        self.assertKind("PASS", candidate, reports=[reference])
+        for report in (candidate, reference):
+            for leg in ("control", "served", "simulated"):
+                ran = report["checks"][leg]["ran"]
+                del ran["setupError"]
+                self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+                ran["setupError"] = None
         candidate["checks"]["served"]["ran"].update(launched=[], script=True)
         self.assertKind("FAIL", candidate, reports=[reference])
 
