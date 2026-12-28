@@ -25,7 +25,7 @@ header_of() {
     pselect) echo sys/select.h ;;
     posix_spawn*) echo spawn.h ;;
     fma|fmal|truncl) echo math.h ;;
-    pthread_get_stacksize_np) echo pthread.h ;;
+    pthread_cond_timedwait|pthread_get_stacksize_np) echo pthread.h ;;
     getsegmentdata) echo mach-o/getsect.h ;;
     dispatch_get_global_queue|dispatch_queue_create|dispatch_resume) echo dispatch/dispatch.h ;;
     *) return 1 ;;

@@ -82,6 +82,7 @@ recaulk-pselect.o _atomic_pselect.known per-copy caches whether the kernel's pse
 recaulk-pselect.o _system_pselect.found per-copy caches the system's pselect variants, a system fact
 recaulk-pselect.o _kqueue_key per-copy the key of each thread's kqueue, a helper: a thread that waits in two copies holds two kqueues, which is waste, not error; the key's destructor and fork handler are the copy's code, so making the key pins the copy (tests/share-pin-test.sh)
 recaulk-pselect.o _kqueue_key_once per-copy guards the creation of the per-thread kqueue key above
+recaulk-pthread_cond_timedwait.o ___recaulk_pthread_cond_timedwait.system per-copy caches the system timed wait function
 recaulk-pthread_get_stacksize_np.o ___recaulk_pthread_get_stacksize_np.system per-copy caches the system's pthread_get_stacksize_np, a system fact
 recaulk-socket_close.o _pending per-copy closes under way in this copy: read takes no part in it, and a close's own copy's helper wakes the process's drain whichever copy the reader is in (tests/share-socket-close-test.sh)
 recaulk-socket_close.o _helper_kq per-copy the kqueue of the copy's helper thread: one helper per copy is waste, not error; the helper runs the copy's code, so starting it pins the copy (tests/share-pin-test.sh)
