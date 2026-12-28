@@ -104,15 +104,9 @@ done
 # spec: tests/electron/loader.sh runtime -- the same loader, with the test's content, settings and dialog
 L=electron/runtime/loader
 R=electron/runtime-support/webkit-order
-X=electron/content/schemas
 link() { "$B/clang" --no-default-config --target=x86_64-apple-macos10.9 -isysroot "$SDK" -std=c11 -O1 -g -fvisibility=hidden \
   "-I$C" "-I$L" "-I$R" -fuse-ld=lld "--ld-path=$B/ld64.lld" "$@"; }
-python3 -B "$C/embed-names.py" "$X/hfs-names.json" "$C/nfc-names.json" "$D/names.c"
-python3 -B "$C/embed-schema.py" "$D/schema.c" "receipt=$X/receipt-schema.json" "requirements=$X/requirements-schema.json" \
-  "vocabulary=$X/vocabulary-schema.json" "observation=$X/observation-schema.json"
-link -dynamiclib '-DEH_BUILD="20261226.1"' -DEH_LOADER_TEST "-I$T" "$C"/*.c "$D/test/content.c" "$D/names.c" "$D/schema.c" "$T/dialog.c" \
-  "$L/EHObserve.c" "$L/EHRefusal.c" "$L/EHImage.c" "$L/EHNodeFacts.c" "$L/loader.c" "$R/webkit_order.c" -framework CoreFoundation \
-  -o "$D/programs/runtime.dylib"
+sh build/electron-test-loader.sh "$D" "$D/programs/runtime.dylib"
 # spec: electron/runtime/host/EHWKPreferences.h, on electron-s2-wk -- its engine refuses a view if the main program does not name SDK 10.11
 link "$T/start.c" -framework CoreFoundation -Wl,-platform_version,macos,10.9,10.11 -o "$D/programs/start"
 link -dynamiclib -install_name @rpath/libnode.137.dylib -compatibility_version 137.0.0 "$T/library.c" "-Wl,-needed_library,$N/libcxx22/lib/libc++.1.dylib" \

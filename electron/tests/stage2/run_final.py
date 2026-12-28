@@ -134,6 +134,10 @@ def main():
         sys.exit('stage2-final: INCOMPLETE requires the disposable guest and its fresh user')
     emit('blocks', verify.final_verdict.ALLOWED)
     emit('units', collect(unit))
+    try:
+        emit('loader', verify.final_loader.measure())
+    except (IOError, OSError, ValueError) as error:
+        print('launcher fixture unavailable', error, file=sys.stderr)
     emit('named-stores', named_stores())
 
 

@@ -172,3 +172,21 @@ The disposable guest case `pasted_files_are_noted` covers the editing
 command. The application menu also needs a test with a focused window.
 Repeat strict analysis with the pinned tool once it supports the overlay,
 with matching build evidence and the final installation layout.
+
+### Launcher and receipt checks
+
+Selecting `stage2-final` adds a converted-shape app. Its executable is a
+copy of the reviewed launcher. The sibling test runtime uses the loader
+tests' C=1 content, a file in place of a dialog and the core tests'
+stand-ins. The installed runtime takes precedence, so the fixture reports
+INCOMPLETE if it is present. Only the fixture uses the private copy of
+Node and libcxx22 from the build pins. The WebKit1 baseline keeps its own
+Node release.
+
+Each attempt starts from a fresh copy. With the valid test receipt the
+loader must record `launched`, the app must record entry and readiness,
+and the process must exit successfully. Removing the receipt or damaging
+its digest must give the corresponding refusal and exit 78. Seeing the
+app start in either case fails the check, even if another attempt is
+incomplete. The immutable launcher and file layout are under test here.
+Production C=0 still refuses every app. Guest execution is UNVERIFIED.

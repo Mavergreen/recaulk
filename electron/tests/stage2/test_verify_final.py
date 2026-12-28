@@ -10,6 +10,7 @@ import verify_final as verify
 import test_final_cells
 import test_final_units
 import test_final_stores
+import test_final_loader
 
 
 class Acceptance(unittest.TestCase):
@@ -21,6 +22,7 @@ class Acceptance(unittest.TestCase):
         self.data = (units.table, [fixture.cell], {'44.12.2': fixture.genuine}, fixture.known,
                      ['page_process_dies', 'back_to_a_kept_page', 'claims'])
         self.reports = dict(verify.CHECKS)
+        self.reports['loader'] = test_final_loader.sample()
         self.reports["named-stores"] = test_final_stores.sample()
         self.reports['closed-views'] = dict(made=100, start=3, most=4, end=3, during=13, loaded=10)
         self.reports.update(completed=True, webkit={'version': verify.probes.AQUA_WEBKIT,

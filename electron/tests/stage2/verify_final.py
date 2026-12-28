@@ -13,6 +13,7 @@ sys.path.insert(0, HERE)
 import final_cells
 import final_units
 import final_stores
+import final_loader
 import final_verdict
 sys.path.insert(0, os.path.join(HERE, '..', 'probes'))
 sys.path.insert(0, os.path.join(HERE, '..'))
@@ -21,8 +22,7 @@ import judge as lanes
 
 MARK = 'STAGE2-FINAL '
 CHECKS = {
-    'loader': {'launcher': True, 'started': True},
-    'bad-receipts': {'missing': 'refused', 'invalid': 'refused', 'started': False},
+    'loader': None,
     'cross-app-forward': {'own-cookie': True, 'own-storage': True, 'other-cookie': False, 'other-storage': False},
     'cross-app-reverse': {'own-cookie': True, 'own-storage': True, 'other-cookie': False, 'other-storage': False},
     'relaunch': {'cookie': True, 'storage': True},
@@ -76,6 +76,8 @@ def measurement(name, result):
         return result
     if result == 'FAIL':
         return 'FAIL'
+    if name in ('loader', 'bad-receipts'):
+        return final_loader.judge(result, name == 'bad-receipts')
     if name == 'named-stores':
         return final_stores.judge(result)
     if name == 'closed-views':
@@ -131,6 +133,7 @@ def judge(lines, table, cells, references, known, bridge, environment=()):
     rows.append(('completed', 'PASS' if data.get('completed') is True else 'INCOMPLETE'))
     for name in sorted(CHECKS):
         rows.append((name, measurement(name, data.get(name))))
+    rows.append(('bad-receipts', measurement('bad-receipts', data.get('loader'))))
     fixtures = data.get('fixtures')
     rows.append(('distinct storage tokens', 'PASS' if unique_stores(cells, fixtures) else 'INCOMPLETE'))
     for version in sorted(references):

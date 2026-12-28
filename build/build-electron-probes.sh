@@ -101,10 +101,16 @@ for f in download_race window_race main_process engine wk_bridge wk_loads wk_pan
 done
 cp "$U/run-unit.sh" "$U/slow_server.py" "$U/engine-cases.txt" "$OUT/probes/unit/"
 A="$ROOT/electron/tests/stage2"
-for file in guest-stage2.sh run_final.py verify_final.py final_cells.py final_units.py final_stores.py final_verdict.py \
+for file in guest-stage2.sh run_final.py verify_final.py final_cells.py final_units.py final_loader.py final_stores.py final_verdict.py \
             genuine.pins bridge-cases.json allowed-blocks.json required-slugs.json expected-differences.json; do
   cp "$A/$file" "$OUT/probes/stage2/"
 done
+cp "$ROOT/electron/launcher/launcher.sha256" "$OUT/probes/stage2/"
+# Only the acceptance dispatch needs the pinned Node libraries and a test-only C=1.
+plan=$(python3 -B "$OUT/probes/selection.py" plan)
+if printf '%s\n' "$plan" | grep -q "^final='[1-9]"; then
+  sh "$ROOT/build/electron-final-app.sh" "$OUT/probes/stage2"
+fi
 if [ -d "$A/expected" ]; then cp -R "$A/expected" "$OUT/probes/stage2/expected"; fi
 
 for app in a b; do

@@ -34,7 +34,7 @@ for f in wkprobe probes/suites probes/selection.py probes/judge.py probes/guest-
          probes/baseline/trace-hooks probes/baseline/trace-hooks-bare probes/baseline/trace_hooks.py \
          probes/unit/download_race probes/unit/window_race probes/unit/main_process probes/unit/engine probes/unit/wk_bridge probes/unit/wk_loads probes/unit/wk_panels probes/unit/host probes/unit/store_identifier \
          probes/baseline/guest-webkit1-suites.sh probes/unit/engine-cases.txt probes/stage2/guest-stage2.sh \
-         probes/stage2/launcher probes/stage2/run_final.py probes/stage2/verify_final.py probes/stage2/final_stores.py probes/stage2/fact_server.py probes/stage2/pages/store.html probes/stage2/pages/worker.js probes/stage2/allowed-blocks.json \
+         probes/stage2/launcher probes/stage2/launcher.sha256 probes/stage2/final_loader.py probes/stage2/run_final.py probes/stage2/verify_final.py probes/stage2/final_stores.py probes/stage2/fact_server.py probes/stage2/pages/store.html probes/stage2/pages/worker.js probes/stage2/allowed-blocks.json \
          probes/unit/run-unit.sh probes/unit/slow_server.py probes/baseline/guest-stage1.sh \
          probes/baseline/stage1.py probes/baseline/bound.py probes/baseline/trace_compare.py \
          probes/baseline/check/expected/varying-lanes.txt probes/baseline/refactored/runtime/js/codec.js \
@@ -58,6 +58,11 @@ for_mavericks() {
   [ "$floor" = 10.9 ] || bad "$name's LC_VERSION_MIN_MACOSX is '$floor', not 10.9"
   awk '$1 == "cmd" { dylib = ($2 ~ /_DYLIB$/ && $2 != "LC_ID_DYLIB") } dylib && $1 == "name" { print $2 }' "$D/load" > "$D/dylibs"
   foreign="$(grep -v -e '^/usr/lib/' -e '^/System/Library/Frameworks/' "$D/dylibs" || :)"
+  if [ "$1" = "$OUT/probes/stage2/loader/recaulk-electron/core.dylib" ]; then
+    # spec: tests/electron/core-build.sh -- exactly these two libraries before the system frameworks
+    [ "$(head -2 "$D/dylibs" | xargs)" = '@rpath/libnode.137.dylib @rpath/libc++.1.dylib' ] || bad "wrong core dependencies"
+    foreign=$(sed 1,2d "$D/dylibs" | grep -v -e '^/usr/lib/' -e '^/System/Library/Frameworks/' || :)
+  fi
   [ -z "$foreign" ] || bad "$name loads what 10.9 does not provide: $foreign"
 }
 for_mavericks "$OUT/probes/baseline/electron-webkit-host"
@@ -85,6 +90,41 @@ for_mavericks "$OUT/probes/stage2/poster"
 for_mavericks "$OUT/probes/stage2/launcher"
 digest=$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$OUT/probes/stage2/launcher")
 grep -q "^$digest " electron/launcher/launcher.sha256 || bad "unreviewed Stage 2 launcher $digest"
+cmp -s electron/launcher/launcher.sha256 "$OUT/probes/stage2/launcher.sha256" || bad "wrong launcher pins"
+plan=$(python3 -B "$OUT/probes/selection.py" plan)
+fixture="$OUT/probes/stage2/loader"
+if printf '%s\n' "$plan" | grep -q "^final='[1-9]"; then
+  node="$fixture/prefixes/node24"
+  [ -x "$node/bin/node" ] && [ -s "$node/lib/libnode.137.dylib" ] || bad "missing fixture Node"
+  python3 -B -c 'import json, sys
+with open(sys.argv[1]) as f:
+    sys.exit(0 if json.load(f)["release"] == sys.argv[2] else 1)' "$node/share/node/embedding.json" "$(cat components/node24/version)" ||
+    bad "the app needs its own pinned Node"
+  cxx="$fixture/prefixes/libcxx22"
+  [ -f "$cxx/mavergreen.plist" ] && [ -s "$cxx/lib/libc++.1.dylib" ] && [ -s "$cxx/lib/libc++abi.1.dylib" ] ||
+    bad "missing fixture libcxx22"
+  # The guest's WebKit1 baseline uses a different Node. Resolve all three images within this fixture.
+  check_fixture_paths() {
+    got=$("$CL/bin/llvm-otool" -l "$1" | awk '$1 == "cmd" { r = ($2 == "LC_RPATH") } r && $1 == "path" { print $2 }' | xargs)
+    [ "$got" = "$2" ] || bad "$1 has unexpected run paths: $got"
+  }
+  check_fixture_paths "$node/bin/node" '/usr/local/mavergreen/openssl35/lib @executable_path/../../libcxx22/lib @executable_path/../lib'
+  check_fixture_paths "$node/lib/libnode.137.dylib" '/usr/local/mavergreen/openssl35/lib @loader_path/../../libcxx22/lib'
+  check_fixture_paths "$fixture/recaulk-electron/core.dylib" '@loader_path/prefixes/node24/lib @loader_path/prefixes/libcxx22/lib'
+  contents="$fixture/Some.app/Contents"
+  cmp -s "$OUT/probes/stage2/launcher" "$contents/MacOS/z" || bad "fixture launcher differs"
+  for f in Info.plist Resources/app.asar/main.js Resources/drydock-electron/receipt.json Resources/drydock-electron/receipt.json.sha256; do
+    [ -s "$contents/$f" ] || bad "launcher fixture lacks $f"
+  done
+  for image in runtime core; do
+    b="$fixture/recaulk-electron/$image.dylib"
+    for_mavericks "$b"
+    LC_ALL=C grep -aq loader-test-presentation "$b" || bad "no test content in $image"
+    if "$CL/bin/llvm-nm" -u "$b" | grep -q CFUserNotification; then bad "fixture can display a dialog"; fi
+  done
+elif [ -e "$fixture" ]; then
+  bad "launcher fixture outside stage2-final"
+fi
 for_mavericks "$P"
 grep -q '^/System/Library/Frameworks/WebKit\.framework/' "$D/dylibs" || bad "wkprobe does not link WebKit"
 
