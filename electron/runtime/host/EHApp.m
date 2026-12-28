@@ -22,12 +22,6 @@ extern CGError CGSSetWindowBackgroundBlurRadius(CGSConnectionID connection,
 #import <SecurityInterface/SFCertificateTrustPanel.h>
 #import <CommonCrypto/CommonCryptor.h>
 
-// The build SDK declares NSApp as id. Both hosts start NSApplication
-// before EHApp. Read the current application without creating one.
-static inline NSApplication *currentApplication(void) {
-    return NSApp;
-}
-
 // Marks a menu item whose title is the wording its role supplied, so the item
 // can be renamed as the thing it acts on changes.
 static const NSInteger EHRoleLabelledItemTag = 0x45485200;
@@ -142,8 +136,8 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
     BOOL waits = _systemWaits;
     _systemWaits = NO;
     if (quits) _quitting = YES;
-    if (waits) [currentApplication() replyToApplicationShouldTerminate:quits];
-    else if (quits) [currentApplication() terminate:nil];
+    if (waits) [EHCurrentApplication() replyToApplicationShouldTerminate:quits];
+    else if (quits) [EHCurrentApplication() terminate:nil];
 }
 
 // However the app ends: the acceptance writes its lines on a queue of its own.
@@ -311,8 +305,9 @@ static NSString *refusal(NSString *partition) {
 #pragma mark - What may be created
 
 // spec: electron/runtime/content/EHAccept.h -- a creation's `preload`, from the path that the app gave
-- (id)payloadPathOf:(id)path {
-    if (![path isKindOfClass:[NSString class]]) return [NSNull null];
+- (id)payloadPathOf:(id)value {
+    if (![value isKindOfClass:[NSString class]]) return [NSNull null];
+    NSString *path = value;
     if (![path hasPrefix:@"/"]) return @"";
     char inPayload[PATH_MAX];
     const char *resources = [_resourcePath UTF8String];
@@ -564,7 +559,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     }
     if ([method isEqualToString:@"app.setBadge"]) {
         NSString *text = payload[@"text"];
-        [[currentApplication() dockTile] setBadgeLabel:([text length] ? text : nil)];
+        [[EHCurrentApplication() dockTile] setBadgeLabel:([text length] ? text : nil)];
         return [NSNull null];
     }
     if ([method isEqualToString:@"app.setAsDefaultProtocolClient"]) {
@@ -578,7 +573,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         return @NO;
     }
     if ([method isEqualToString:@"app.focus"]) {
-        [currentApplication() activateIgnoringOtherApps:YES];
+        [EHCurrentApplication() activateIgnoringOtherApps:YES];
         return [NSNull null];
     }
 
@@ -608,7 +603,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     if ([method isEqualToString:@"window.show"]) {
         EHWindow *window = [self windowForPayload:payload];
         if (window) [window bringForward];
-        else [currentApplication() activateIgnoringOtherApps:YES];
+        else [EHCurrentApplication() activateIgnoringOtherApps:YES];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.hide"]) {
@@ -742,7 +737,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         else if ([what isEqualToString:@"unmaximize"]) [native zoom:nil];
         else if ([what isEqualToString:@"center"]) [native center];
         else if ([what isEqualToString:@"moveTop"]) [native orderFrontRegardless];
-        else if ([what isEqualToString:@"flashFrame"]) [currentApplication() requestUserAttention:NSInformationalRequest];
+        else if ([what isEqualToString:@"flashFrame"]) [EHCurrentApplication() requestUserAttention:NSInformationalRequest];
         else if ([what isEqualToString:@"setFullScreen"]) {
             BOOL wanted = [payload[@"flag"] boolValue];
             BOOL current = ([native styleMask] & NSFullScreenWindowMask) != 0;
@@ -787,26 +782,26 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     if ([method isEqualToString:@"app.dock"]) {
         NSString *what = payload[@"what"];
         if ([what isEqualToString:@"bounce"]) {
-            return @([currentApplication() requestUserAttention:[payload[@"critical"] boolValue]
+            return @([EHCurrentApplication() requestUserAttention:[payload[@"critical"] boolValue]
                 ? NSCriticalRequest : NSInformationalRequest]);
         }
         if ([what isEqualToString:@"cancelBounce"]) {
-            [currentApplication() cancelUserAttentionRequest:[payload[@"requestId"] integerValue]];
+            [EHCurrentApplication() cancelUserAttentionRequest:[payload[@"requestId"] integerValue]];
             return [NSNull null];
         }
         if ([what isEqualToString:@"setIcon"]) {
             NSImage *image = [[[NSImage alloc] initWithContentsOfFile:payload[@"path"] ?: @""] autorelease];
-            if (image) [currentApplication() setApplicationIconImage:image];
+            if (image) [EHCurrentApplication() setApplicationIconImage:image];
             return [NSNull null];
         }
         if ([what isEqualToString:@"setMenu"]) {
             self.dockMenu = [self buildMenuFromTemplate:payload[@"template"]];
             return [NSNull null];
         }
-        if ([what isEqualToString:@"hide"]) { [currentApplication() setActivationPolicy:NSApplicationActivationPolicyAccessory]; return [NSNull null]; }
-        if ([what isEqualToString:@"show"]) { [currentApplication() setActivationPolicy:NSApplicationActivationPolicyRegular]; return [NSNull null]; }
+        if ([what isEqualToString:@"hide"]) { [EHCurrentApplication() setActivationPolicy:NSApplicationActivationPolicyAccessory]; return [NSNull null]; }
+        if ([what isEqualToString:@"show"]) { [EHCurrentApplication() setActivationPolicy:NSApplicationActivationPolicyRegular]; return [NSNull null]; }
         if ([what isEqualToString:@"isVisible"])
-            return @([currentApplication() activationPolicy] == NSApplicationActivationPolicyRegular);
+            return @([EHCurrentApplication() activationPolicy] == NSApplicationActivationPolicyRegular);
         return [NSNull null];
     }
     if ([method isEqualToString:@"app.isDefaultProtocolClient"]) {
@@ -850,17 +845,21 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         NSString *what = payload[@"what"];
         if ([what isEqualToString:@"add"]) {
             NSURL *url = [NSURL fileURLWithPath:payload[@"path"] ?: @""];
-            if (url) [[NSDocumentController sharedDocumentController] noteNewRecentDocumentURL:url];
+            if (url) {
+                NSDocumentController *documents = [NSDocumentController sharedDocumentController];
+                [documents noteNewRecentDocumentURL:url];
+            }
         } else if ([what isEqualToString:@"clear"]) {
-            [[NSDocumentController sharedDocumentController] clearRecentDocuments:nil];
+            NSDocumentController *documents = [NSDocumentController sharedDocumentController];
+            [documents clearRecentDocuments:nil];
         }
         return [NSNull null];
     }
-    if ([method isEqualToString:@"app.hide"]) { [currentApplication() hide:nil]; return [NSNull null]; }
-    if ([method isEqualToString:@"app.show"]) { [currentApplication() unhide:nil]; return [NSNull null]; }
-    if ([method isEqualToString:@"app.isHidden"]) { return @([currentApplication() isHidden]); }
+    if ([method isEqualToString:@"app.hide"]) { [EHCurrentApplication() hide:nil]; return [NSNull null]; }
+    if ([method isEqualToString:@"app.show"]) { [EHCurrentApplication() unhide:nil]; return [NSNull null]; }
+    if ([method isEqualToString:@"app.isHidden"]) { return @([EHCurrentApplication() isHidden]); }
     if ([method isEqualToString:@"app.showAboutPanel"]) {
-        [currentApplication() orderFrontStandardAboutPanel:nil];
+        [EHCurrentApplication() orderFrontStandardAboutPanel:nil];
         return [NSNull null];
     }
     if ([method isEqualToString:@"app.getFileIcon"]) {
@@ -873,11 +872,11 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     if ([method isEqualToString:@"app.setActivationPolicy"]) {
         NSString *policy = payload[@"policy"];
         if ([policy isEqualToString:@"accessory"])
-            [currentApplication() setActivationPolicy:NSApplicationActivationPolicyAccessory];
+            [EHCurrentApplication() setActivationPolicy:NSApplicationActivationPolicyAccessory];
         else if ([policy isEqualToString:@"prohibited"])
-            [currentApplication() setActivationPolicy:NSApplicationActivationPolicyProhibited];
+            [EHCurrentApplication() setActivationPolicy:NSApplicationActivationPolicyProhibited];
         else
-            [currentApplication() setActivationPolicy:NSApplicationActivationPolicyRegular];
+            [EHCurrentApplication() setActivationPolicy:NSApplicationActivationPolicyRegular];
         return [NSNull null];
     }
 
@@ -978,7 +977,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
             [alert beginSheetModalForWindow:parent modalDelegate:self
                              didEndSelector:@selector(sheetDidEnd:returnCode:contextInfo:)
                                 contextInfo:NULL];
-            clicked = [currentApplication() runModalForWindow:[alert window]];
+            clicked = [EHCurrentApplication() runModalForWindow:[alert window]];
         } else {
             clicked = [alert runModal];
         }
@@ -1049,7 +1048,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
             [panel beginSheetForWindow:parent modalDelegate:self
                         didEndSelector:@selector(sheetDidEnd:returnCode:contextInfo:)
                            contextInfo:NULL trust:trust message:message];
-            [currentApplication() runModalForWindow:panel];
+            [EHCurrentApplication() runModalForWindow:panel];
         } else {
             [panel runModalForTrust:trust message:message];
         }
@@ -1256,7 +1255,10 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     if ([method isEqualToString:@"view.addToWindow"]) {
         EHWindow *view = [self windowWithId:[payload[@"viewId"] integerValue]];
         EHWindow *host = [self windowForPayload:payload];
-        if (view && host) [[[host window] contentView] addSubview:[[view page] view]];
+        if (view && host) {
+            NSView *content = [[host window] contentView];
+            [content addSubview:[[view page] view]];
+        }
         return [NSNull null];
     }
 
@@ -1354,7 +1356,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
             NSLog(@"[host] menu template: %@ -> NSMenu with %ld items",
                   [shape componentsJoinedByString:@", "], (long)[menu numberOfItems]);
         }
-        [currentApplication() setMainMenu:menu];
+        [EHCurrentApplication() setMainMenu:menu];
         [self fullScreenStateChanged:nil];
         return [NSNull null];
     }
@@ -1695,11 +1697,13 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         return [NSNull null];
     }
     if ([method isEqualToString:@"tray.setToolTip"]) {
-        [_trays[@([payload[@"trayId"] integerValue])] setToolTip:payload[@"tooltip"] ?: @""];
+        NSStatusItem *item = _trays[@([payload[@"trayId"] integerValue])];
+        [item setToolTip:payload[@"tooltip"] ?: @""];
         return [NSNull null];
     }
     if ([method isEqualToString:@"tray.setTitle"]) {
-        [_trays[@([payload[@"trayId"] integerValue])] setTitle:payload[@"title"] ?: @""];
+        NSStatusItem *item = _trays[@([payload[@"trayId"] integerValue])];
+        [item setTitle:payload[@"title"] ?: @""];
         return [NSNull null];
     }
     if ([method isEqualToString:@"tray.setContextMenu"]) {
@@ -2187,7 +2191,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 
 // Ends the nested run loop that keeps a sheet modal to its caller.
 - (void)sheetDidEnd:(id)sheet returnCode:(NSInteger)code contextInfo:(void *)info {
-    [currentApplication() stopModalWithCode:code];
+    [EHCurrentApplication() stopModalWithCode:code];
 }
 
 - (void)applyDialogOptions:(NSDictionary *)payload toPanel:(NSSavePanel *)panel {
@@ -2213,9 +2217,9 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     NSWindow *parent = [[self windowForPayload:payload] window];
     if (!parent) return [panel runModal];
     [panel beginSheetModalForWindow:parent completionHandler:^(NSInteger result) {
-        [currentApplication() stopModalWithCode:result];
+        [EHCurrentApplication() stopModalWithCode:result];
     }];
-    return [currentApplication() runModalForWindow:panel];
+    return [EHCurrentApplication() runModalForWindow:panel];
 }
 
 // Rebuilds a trust object from the PEM text carried by a certificate object.
@@ -2713,7 +2717,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
             // The Services menu is filled in by the system rather than by the
             // app, so it is handed over rather than built from the template.
             if ([[item[@"role"] lowercaseString] isEqualToString:@"services"])
-                [currentApplication() setServicesMenu:child];
+                [EHCurrentApplication() setServicesMenu:child];
         } else if ([item[@"role"] isKindOfClass:[NSString class]]) {
             // An item showing the wording the role brought with it can be
             // renamed as its state changes; one the app titled itself cannot.
@@ -2828,7 +2832,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 }
 
 - (NSWindow *)keyNativeWindow {
-    NSWindow *native = [currentApplication() keyWindow] ?: [currentApplication() mainWindow];
+    NSWindow *native = [EHCurrentApplication() keyWindow] ?: [EHCurrentApplication() mainWindow];
     return native ?: [[self keyEHWindow] window];
 }
 
@@ -2839,7 +2843,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 // title is written when the state it names changes instead.
 - (void)fullScreenStateChanged:(NSNotification *)notification {
     BOOL fullScreen = ([[self keyNativeWindow] styleMask] & NSFullScreenWindowMask) != 0;
-    [self retitleFullScreenItemsIn:[currentApplication() mainMenu] toFullScreen:fullScreen];
+    [self retitleFullScreenItemsIn:[EHCurrentApplication() mainMenu] toFullScreen:fullScreen];
 }
 
 - (void)retitleFullScreenItemsIn:(NSMenu *)menu toFullScreen:(BOOL)fullScreen {

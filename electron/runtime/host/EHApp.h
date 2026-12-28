@@ -5,6 +5,12 @@
 #import "EHEngine.h"
 #import "EHMainProcess.h"
 
+// The build SDK declares NSApp as id. Both hosts start NSApplication
+// before EHApp. Read the current application without creating one.
+static inline NSApplication *EHCurrentApplication(void) {
+    return NSApp;
+}
+
 @class EHWindow;
 
 @interface EHApp : NSObject <NSApplicationDelegate, EHMainProcessDelegate, EHEngineDelegate,

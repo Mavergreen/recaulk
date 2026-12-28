@@ -85,7 +85,7 @@
 // Every page in a window: the window's own, and any view hosted inside it. A page holds the size it has for the length
 // of a drag, so a view that paints the ground beside it takes the page's colour first, while the page still covers it.
 static void EHSetPagesFrozen(NSView *view, BOOL frozen) {
-    id<EHEngineView> page = [(EHApp *)[NSApp delegate] pageInView:view];
+    id<EHEngineView> page = [(EHApp *)[EHCurrentApplication() delegate] pageInView:view];
     if (page && [page isFrozen] != frozen) {
         NSView *parent = [view superview];
         EHFullFrameView *ground = [parent isKindOfClass:[EHFullFrameView class]] ? (EHFullFrameView *)parent : nil;
@@ -216,8 +216,9 @@ static BOOL EHReflowsDuringLiveResize(void) {
         [_window setContentView:pageView];
     } else {
         [pageView setAutoresizingMask:NSViewNotSizable];
-        EHWindow *host = [(EHApp *)[NSApp delegate] windowWithId:_hostWindowId];
-        [[[host window] contentView] addSubview:pageView];
+        EHWindow *host = [(EHApp *)[EHCurrentApplication() delegate] windowWithId:_hostWindowId];
+        NSView *content = [[host window] contentView];
+        [content addSubview:pageView];
     }
 
     [self applyOptions:options];
@@ -260,7 +261,8 @@ static BOOL EHReflowsDuringLiveResize(void) {
     }
     if ([hex length] != 6 && [hex length] != 8) return nil;
     unsigned int packed = 0;
-    if (![[NSScanner scannerWithString:hex] scanHexInt:&packed]) return nil;
+    NSScanner *scanner = [NSScanner scannerWithString:hex];
+    if (![scanner scanHexInt:&packed]) return nil;
     CGFloat alpha = 1.0, red, green, blue;
     if ([hex length] == 8) {
         alpha = ((packed >> 24) & 0xff) / 255.0;
@@ -436,7 +438,7 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
 // The app can close this window while answering. A closed opener makes no child.
 - (id<EHEngineView>)view:(id<EHEngineView>)view openRequested:(EHOpenRequest *)request {
     [[self retain] autorelease];
-    EHApp *app = (EHApp *)[NSApp delegate];
+    EHApp *app = (EHApp *)[EHCurrentApplication() delegate];
     if (![request frameName] && ![request viaLink]) [app windowNameIsUnknown];
     NSMutableDictionary *question = [NSMutableDictionary dictionaryWithDictionary:@{
         @"windowId": @(_windowId), @"url": [request url], @"frameName": [request frameName] ?: @"",
@@ -510,7 +512,7 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
 - (void)closeAfterPage {
     [[self retain] autorelease];
     void (^leave)(BOOL) = ^(BOOL mayClose) {
-        if (mayClose) [(EHApp *)[NSApp delegate] closeWindow:self];
+        if (mayClose) [(EHApp *)[EHCurrentApplication() delegate] closeWindow:self];
         else [_mainProcess emit:@"window.stays" payload:@{@"windowId": @(_windowId)}];
     };
     if (_page) [_page askToUnloadWithCompletion:leave]; else leave(YES);
@@ -521,7 +523,7 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
 - (void)bringForward {
     _showWhenReady = NO;
     [_window makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
+    [EHCurrentApplication() activateIgnoringOtherApps:YES];
 }
 
 - (void)showWindow {
@@ -673,7 +675,7 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
 }
 
 // nil for a page that is not the app's (EHApp's control window): it has no main process, and no listener hears of it.
-- (EHApp *)listener { return _mainProcess ? (EHApp *)[NSApp delegate] : nil; }
+- (EHApp *)listener { return _mainProcess ? (EHApp *)[EHCurrentApplication() delegate] : nil; }
 
 - (NSDictionary *)withWindowId:(NSDictionary *)details {
     NSMutableDictionary *whole = [NSMutableDictionary dictionaryWithDictionary:details];
@@ -690,7 +692,8 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
 // its resize border are all still the system's own; the buttons are lifted back
 // above the page so they stay visible and clickable.
 - (void)layerContentOverTitleBar {
-    NSView *frameView = [[_window contentView] superview];
+    NSView *contentView = [_window contentView];
+    NSView *frameView = [contentView superview];
     if (!frameView) { [_window setContentView:[_page view]]; return; }
 
     // The window was sized as though a title bar would take a strip of it.
@@ -799,7 +802,8 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
     // The window's own buttons sit above the page and inside what the page
     // calls its title bar. A press that lands on one of them belongs to the
     // button, not to the window drag.
-    NSView *windowFrame = [[_window contentView] superview];
+    NSView *contentView = [_window contentView];
+    NSView *windowFrame = [contentView superview];
     NSView *hit = [windowFrame hitTest:[windowFrame convertPoint:windowPoint fromView:nil]];
     if (hit && hit != [_page view] && ![hit isDescendantOf:[_page view]]) return NO;
     return [_page pointDragsWindow:windowPoint];
