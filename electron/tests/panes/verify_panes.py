@@ -12,6 +12,7 @@ from __future__ import print_function
 
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -705,9 +706,37 @@ def p0_loaded(report, leg):
             if ran.get(part) or any("/" + P0_FILES[part] + "?" in path for path in asked)]
 
 
+def control_target(report):
+    control = report["checks"].get("control") or {}
+    ran = control.get("ran") or {}
+    target = ran.get("target")
+    if (control.get("loaded") is not True or control.get("address") != "http: false"
+            or not target or target != ran.get("origin")):
+        return None
+    match = re.match(r"^http://p0[.]recaulk[.]test:([1-9][0-9]{0,4})\Z", target)
+    if match and int(match.group(1)) <= 65535:
+        return target
+
+
+def secure_origin(leg, origin):
+    if leg == "simulated":
+        return origin == "https://pane-probe.invalid"
+    match = re.match(r"^https://127[.]0[.]0[.]1:([1-9][0-9]{0,4})\Z", origin or "")
+    return bool(match and int(match.group(1)) <= 65535)
+
+
+def missing_control(report):
+    ran = report["checks"]["control"]["ran"]
+    return [part for part in P0_PARTS if ran.get(part) is not True]
+
+
 def judge_p0(report, reports, found):
     checks = report["checks"]
-    missing = [part for part in P0_PARTS if part not in p0_loaded(report, "control")]
+    target = control_target(report)
+    if not target:
+        found.doubt("control: the named HTTP page did not establish an insecure context")
+        return
+    missing = missing_control(report)
     if missing:
         found.doubt("control: from an http page, %s did not load" % ", ".join(missing))
     plain = [other for other in reports if other.get("mode") == "p0" and other.get("variant") == "plain"]
@@ -715,7 +744,7 @@ def judge_p0(report, reports, found):
         check = checks.get(leg)
         if not isinstance(check, dict):
             continue  # said to be missing
-        if not check.get("loaded") or not (check.get("address") or "").startswith("https:"):
+        if check.get("loaded") is not True or check.get("address") != "https: true":
             # that WebKit takes the probe's own certificate through the delegate is UNVERIFIED
             if check.get("why"):
                 found.doubt("%s: %s" % (leg, check["why"]))
@@ -724,13 +753,33 @@ def judge_p0(report, reports, found):
             else:
                 found.doubt("%s: the https page did not load: %s" % (leg, check.get("error")))
             continue
+        ran = check.get("ran") or {}
+        if not secure_origin(leg, ran.get("origin")):
+            found.doubt("%s: unexpected HTTPS origin" % leg)
+            continue
+        if ran.get("target") != target:
+            found.doubt("%s: the target differs from the HTTP control" % leg)
+            continue
+        if ran.get("settled") != 6 or any(type(ran.get(part)) is not bool for part in P0_PARTS):
+            found.doubt("%s: unfinished checks" % leg)
         loaded = p0_loaded(report, leg)
         insecure = [part for part in P0_PARTS if part in loaded]
         if insecure:
             found.fail("%s: a secure page loaded %s over http" % (leg, ", ".join(insecure)))
         else:
             # nothing loaded: blocked, or never tried? plain is the same page without the block, so there all of it must load
-            could = p0_loaded(plain[0], leg) if plain else []
+            could = []
+            if len(plain) == 1:
+                base = plain[0]
+                base_checks = base.get("checks") or {}
+                page = base_checks.get(leg) or {}
+                seen = page.get("ran") or {}
+                if (base.get("status") == "ok" and control_target(base) == target and not missing_control(base)
+                        and base_checks.get("machine", {}).get("webkit") == checks["machine"]["webkit"]
+                        and page.get("loaded") is True and page.get("address") == "https: true"
+                        and seen.get("origin") == ran.get("origin")
+                        and seen.get("target") == target and seen.get("settled") == 6):
+                    could = [part for part in P0_PARTS if seen.get(part) is True]
             lacking = [part for part in P0_PARTS if part not in could]
             if lacking:
                 found.doubt("%s: nothing shows that this page could load %s: plain did not" % (leg, ", ".join(lacking)))
@@ -884,7 +933,7 @@ def judge(report, reports=()):
     # control_never_loaded may be null: a view that loaded nothing need not give a picture
     absent = [name for name in PARTS[mode] if name not in checks or
               not isinstance(checks[name], dict) and name != "control_never_loaded"]
-    if checks and absent:
+    if absent:
         found.doubt("missing: %s" % ", ".join(absent))
     if checks:
         try:

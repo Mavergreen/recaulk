@@ -84,6 +84,26 @@ control hit. The separate Python requests cannot satisfy the control.
 The overlay failed again on held presses and Tab traversal. No class
 can claim mixed-content enforcement from these results.
 
+### Loopback control for the next P0 measurement
+
+The driver binds every pane server to IPv4 loopback. During the panes
+lane only, the disposable 10.9.5 guest adds a tagged mapping for
+`p0.recaulk.test` to its hosts file. Cleanup removes that entry if it
+is still at the end. If another writer has appended data, cleanup
+reports failure and leaves the file intact. The packet filter stays
+in force. The server waits up to three seconds for the name to resolve
+exclusively to `127.0.0.1`. Failure leaves the other probes available.
+
+For each setting, the page must report an insecure HTTP context on
+that name and run the control script, frame, fetch and XHR. A request
+logged by the server alone cannot satisfy a positive control. The
+served and simulated HTTPS pages must report secure contexts and
+use the same target as their corresponding plain comparison. An
+incomplete comparison cannot establish that a setting blocked a load.
+
+Mavericks name resolution and WebKit's classification of the named
+origin remain UNVERIFIED. This change enables no production classes.
+
 ### Facts
 
 The judge reported `stage2-facts: INCOMPLETE`. The fresh user check passed.

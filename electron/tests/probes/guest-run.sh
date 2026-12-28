@@ -44,7 +44,46 @@ filtered=
 pf_was=
 pf_token=
 shared=
+# spec: test_guest_run.py -- the panes alone get a non-localhost HTTP origin
+# on loopback. Never take the privileged paths or the mapping from the caller.
+alias_id=
+pane_alias() (
+  # Keep the caller's working directory off root's Python import path.
+  cd / || exit 1
+  sudo -n /usr/bin/python -ES - "$1" "$alias_id" <<'PY'
+import os
+import sys
+
+action, token = sys.argv[1:]
+if len(token) != 32 or token.strip("0123456789abcdef"):
+    sys.exit(1)
+entry = b"\n127.0.0.1 p0.recaulk.test # recaulk " + token.encode("ascii") + b"\n"
+with open("/etc/hosts", "r+b", 0) as hosts:
+    original = hosts.read()
+    if action == "add":
+        for line in original.splitlines():
+            if b"p0.recaulk.test" in line.partition(b"#")[0].lower().split():
+                sys.exit(1)
+        if os.write(hosts.fileno(), entry) != len(entry):
+            hosts.truncate(len(original))
+            sys.exit(1)
+    elif original.endswith(entry):
+        hosts.truncate(len(original) - len(entry))
+    elif entry in original:
+        sys.exit("another writer appended to /etc/hosts")
+PY
+)
+remove_alias() {
+  [ -n "$alias_id" ] || return 0
+  if pane_alias remove; then
+    alias_id=
+  else
+    say "could not remove p0.recaulk.test"
+    failed=1
+  fi
+}
 restore() {
+  remove_alias
   if [ -n "$keychain" ]; then
     [ -z "$old_keychain" ] || "$AQUA" security default-keychain -s "$old_keychain" || say "could not restore the default keychain $old_keychain"
     "$AQUA" security delete-keychain "$keychain" || say "could not delete $keychain"
@@ -255,8 +294,14 @@ fi
 # spec: electron/tests/panes/run_panes.py -- it checks for the guest itself, keeps to its own budget, and exits 0 unless it died
 # spec: electron/tests/probes/selection.py PANES_LEAST -- $panes is the seconds the other parts leave it
 if [ -n "$panes" ]; then
+  if [ "$MARKER" = /usr/local/sbin/guest-macosx-shutdown ] && [ "$(/usr/bin/sw_vers -productVersion)" = 10.9.5 ]; then
+    # Arm the exit trap before the write, including cancellation during setup.
+    alias_id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+    pane_alias add || say "could not add p0.recaulk.test"
+  fi
   "$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_MARKER="$MARKER" PANES_BUDGET="$panes" "$PYTHON" "$HERE/panes/run_panes.py" ||
     { say "run_panes.py exited $?"; failed=1; }
+  remove_alias
   filter_after panes
   # spec: electron/tests/probes/guest_dialogs.py --list -- an alert that came up during the panes would explain a verdict; it changes none
   say "the windows after the panes:"

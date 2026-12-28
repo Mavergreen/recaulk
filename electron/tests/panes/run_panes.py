@@ -278,7 +278,7 @@ def main(arguments):
         tls_by = "python" if origins.get("https") else None
         if pem and origins.get("http") and os.access(node, os.X_OK):
             tls = start([node, os.path.join(HERE, "tls.js"), os.path.join(HERE, "pages", "p0", "page.html"), pem,
-                         origins["http"].split("/")[2].rsplit(":", 1)[0], state])
+                         "127.0.0.1", state])
             secure = wait_for(os.path.join(state, "tls"), tls, 20)
             if secure:
                 origins["https"], tls_by = secure, "node"
