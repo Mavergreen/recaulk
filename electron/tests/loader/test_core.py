@@ -29,6 +29,7 @@ app.whenReady().then(async () => { %s
 
 class Core(run.Base):
     of, put, write_info = run.Loader.of, run.Loader.put, run.Loader.write_info
+    write_app_info = run.Loader.write_app_info
     write_receipt, write_webkit = run.Loader.write_receipt, run.Loader.write_webkit
 
     def setUp(self):
@@ -43,7 +44,7 @@ class Core(run.Base):
         os.makedirs(os.path.dirname(self.z))
         os.makedirs(self.payload)
         shutil.copy(os.path.join(PROGRAMS, "start"), self.z)
-        self.write_info(CFBundleIdentifier=run.ID, LSBackgroundOnly=True)       # no Dock icon
+        self.write_app_info(CFBundleIdentifier=run.ID, LSBackgroundOnly=True)       # no Dock icon
         self.write("package.json", json.dumps({"name": "some-app", "productName": "Some App", "version": "4.5.6", "main": "other.js"}))
         self.write("main.js", APP % "")
         self.write("other.js", "console.log('REPORT [\"began\", \"the wrong script\"]')")

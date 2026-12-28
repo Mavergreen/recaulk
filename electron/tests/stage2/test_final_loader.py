@@ -1,6 +1,7 @@
 # platform: Python 2.7 and 3. Only the disposable guest runs the executable.
 # spec: Run C, stage2-final. An app's first statement writes a marker even before app.ready.
 import os
+import plistlib
 import shutil
 import sys
 import tempfile
@@ -12,7 +13,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 def sample():
     import final_loader
     digest = sorted(final_loader.reviewed())[0]
-    return {'valid': {'sha256': digest, 'exit': 0, 'events': ['launched'], 'markers': ['began', 'ready'], 'dialogs': []},
+    refusal = ('AquaWebKitSDKAlignedBehaviors.BlockOrUpgradeMixedContent: '
+               'expected Boolean true in Info.plist')
+    return {'missing-behaviors': dict(sha256=digest, exit=78, events=[], markers=[], dialogs=[refusal]),
+            'false-mixed-content': dict(sha256=digest, exit=78, events=[], markers=[], dialogs=[refusal]),
+            'valid': {'sha256': digest, 'exit': 0, 'events': ['launched'], 'markers': ['began', 'ready'], 'dialogs': []},
             'missing': {'sha256': digest, 'exit': 78, 'events': [], 'markers': [], 'dialogs': ["the app's receipt: file: receipt.json: absent"]},
             'invalid': {'sha256': digest, 'exit': 78, 'events': [], 'markers': [], 'dialogs': ["the app's receipt: file: receipt.json.sha256 is not the hash of receipt.json"]}}
 
@@ -24,7 +29,7 @@ class Launcher(unittest.TestCase):
             return verify_final.measurement('bad-receipts', report)
         self.assertEqual(check({'launcher': True, 'started': True}), 'INCOMPLETE')
         self.assertEqual(check(sample()), 'PASS')
-        for name in sample():
+        for name in ('valid', 'missing', 'invalid'):
             x = sample()
             del x[name]
             self.assertEqual(check(x), 'INCOMPLETE')
@@ -50,22 +55,22 @@ class Launcher(unittest.TestCase):
             x = sample()
             x['valid'][key] = value
             self.assertEqual(final_loader.judge(x), 'INCOMPLETE')
-            self.assertEqual(final_loader.judge(x, negative=True), 'INCOMPLETE')
+            self.assertEqual(final_loader.judge(x, 'bad-receipts'), 'INCOMPLETE')
         x = sample()
         x['invalid']['events'] = ['launched']
-        self.assertEqual(final_loader.judge(x, negative=True), 'FAIL')
+        self.assertEqual(final_loader.judge(x, 'bad-receipts'), 'FAIL')
         x = sample()
         x['missing']['dialogs'] = x['invalid']['dialogs']
-        self.assertEqual(final_loader.judge(x, negative=True), 'FAIL')
+        self.assertEqual(final_loader.judge(x, 'bad-receipts'), 'FAIL')
 
     def test_an_interrupted_log_cannot_hide_execution(self):
         import final_loader
         x = sample()
         log = ['{"event":{"kind":"launched"}}', '{"event":']
         x['invalid']['events'] = final_loader.events(log)
-        self.assertEqual(final_loader.judge(x, negative=True), 'FAIL')
+        self.assertEqual(final_loader.judge(x, 'bad-receipts'), 'FAIL')
         x['invalid']['events'] = final_loader.events(log[1:])
-        self.assertEqual(final_loader.judge(x, negative=True), 'INCOMPLETE')
+        self.assertEqual(final_loader.judge(x, 'bad-receipts'), 'INCOMPLETE')
         x = sample()
         x['valid']['events'] = final_loader.events(log)
         self.assertEqual(final_loader.judge(x), 'INCOMPLETE')
@@ -80,17 +85,39 @@ class Launcher(unittest.TestCase):
         for name, text in [('receipt.json', '{}'), ('receipt.json.sha256', '1' * 64)]:
             with open(os.path.join(data, name), 'w') as f:
                 f.write(text)
+        with open(os.path.join(app, 'Contents', 'Info.plist'), 'wb') as target:
+            target.write(b'<plist version="1.0"><dict><key>CFBundleExecutable</key><string>z</string>'
+                         b'<key>AquaWebKitSDKAlignedBehaviors</key><dict>'
+                         b'<key>BlockOrUpgradeMixedContent</key><true/></dict></dict></plist>')
         seen = []
+        copies = set()
         def start(bundle):
+            copies.add(bundle)
+            with open(os.path.join(bundle, 'Contents', 'Info.plist'), 'rb') as source:
+                info = plistlib.load(source) if hasattr(plistlib, 'load') else plistlib.readPlist(source)
+            self.assertEqual(info['CFBundleExecutable'], 'z')
             path = os.path.join(bundle, 'Contents', 'Resources', 'drydock-electron')
             if not os.path.exists(path):
                 name = 'missing'
             else:
                 with open(os.path.join(path, 'receipt.json.sha256')) as source:
-                    name = 'invalid' if source.read().strip() == '0' * 64 else 'valid'
+                    digest = source.read().strip()
+                if digest == '0' * 64:
+                    name = 'invalid'
+                else:
+                    self.assertEqual(digest, '1' * 64)
+                    with open(os.path.join(path, 'receipt.json')) as source:
+                        self.assertEqual(source.read(), '{}')
+                    if 'AquaWebKitSDKAlignedBehaviors' not in info:
+                        name = 'missing-behaviors'
+                    else:
+                        flag = info['AquaWebKitSDKAlignedBehaviors']['BlockOrUpgradeMixedContent']
+                        self.assertIs(type(flag), bool)
+                        name = 'valid' if flag else 'false-mixed-content'
             seen.append(name)
             return sample()[name]
         self.assertEqual(final_loader.launches(app, start), sample())
+        self.assertEqual(len(copies), 5)
         self.assertEqual(sorted(seen), sorted(sample()))
         self.assertTrue(os.path.isfile(os.path.join(data, 'receipt.json')))
 
@@ -102,5 +129,11 @@ class Launcher(unittest.TestCase):
                 row['markers'] = ['began']
             return row
         got = final_loader.launches(app, interrupted)
-        self.assertEqual(final_loader.judge(got, negative=True), 'FAIL')
+        self.assertEqual(final_loader.judge(got, 'bad-receipts'), 'FAIL')
         self.assertNotIn('invalid', got)
+
+        with open(os.path.join(app, 'Contents', 'Info.plist'), 'wb') as target:
+            target.write(b'<plist>')
+        got = final_loader.launches(app, lambda bundle: {'markers': ['began']})
+        self.assertEqual(final_loader.judge(got, 'bad-receipts'), 'FAIL')
+        self.assertEqual(final_loader.judge(got, 'mixed-content-setting'), 'INCOMPLETE')

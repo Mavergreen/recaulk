@@ -12,6 +12,17 @@ import fixture_files
 import variant
 
 loader, launcher = map(Path, sys.argv[1:])
+# The loader reads the real bundle, even for a link to its executable.
+def check_setting(contents):
+    info = plistlib.loads((contents / 'Info.plist').read_bytes())
+    settings = info.get('AquaWebKitSDKAlignedBehaviors')
+    assert isinstance(settings, dict) and settings.get('BlockOrUpgradeMixedContent') is True, contents
+    return info
+
+
+for app in ('Some', 'a', 'b', 'named'):
+    check_setting(loader / (app + '.app') / 'Contents')
+
 required = fixture_files.load('required-slugs.json')
 files = variant.BASE.copy()
 files['classes.json'] = fixture_files.filled(required, files['classes.json'])
@@ -23,7 +34,7 @@ for version in ('28.3.3', '44.12.2'):
         assert contents.is_dir(), contents
         assert (contents / 'MacOS/z').read_bytes() == launcher.read_bytes()
         identifier = 'dev.mavergreen.test.cells.' + app
-        assert plistlib.loads((contents / 'Info.plist').read_bytes())['CFBundleIdentifier'] == identifier
+        assert check_setting(contents)['CFBundleIdentifier'] == identifier
         payload = contents / 'Resources/app.asar'
         sources = {}
         for tree in ('common', app):

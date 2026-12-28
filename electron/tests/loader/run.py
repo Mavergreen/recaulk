@@ -362,7 +362,7 @@ class Loader(Base):
         self.z = os.path.join(self.macos, "z")
         os.makedirs(self.macos)
         shutil.copy(os.path.join(PROGRAMS, "start"), self.z)
-        self.write_info(CFBundleIdentifier=ID)
+        self.write_app_info(CFBundleIdentifier=ID)
         self.prefixes = os.path.join(self.home, "prefixes")
         self.library = os.path.join(self.prefixes, "libcxx22")
         self.libnode = self.node()
@@ -400,6 +400,9 @@ class Loader(Base):
         n = len(self.lines())
         self.refuses(why, *args, **how)
         self.assertEqual(self.events()[n:], [{"kind": "requirement-refused", "requirement": requirement}])
+
+    def write_app_info(self, **more):
+        self.write_info(AquaWebKitSDKAlignedBehaviors={"BlockOrUpgradeMixedContent": True}, **more)
 
     def write_info(self, **more):
         with open(os.path.join(self.app, "Contents", "Info.plist"), "wb") as f:
@@ -587,6 +590,19 @@ class Loader(Base):
         self.fuse("removed")
         self.refuses("CFBundleIdentifier: the app has none", env={"ELECTRON_RUN_AS_NODE": "1"}, dialogs=1)
         self.assertFalse(os.path.exists(os.path.join(self.home, "Library")))
+
+    def test_mixed_content_setting(self):
+        key = "BlockOrUpgradeMixedContent"
+        why = "AquaWebKitSDKAlignedBehaviors." + key + ": expected Boolean true in Info.plist"
+        for setting in (None, {}, True, [], {key: False}, {key: 1}, {key: "true"}, {key: [True]}):
+            extra = {} if setting is None else {"AquaWebKitSDKAlignedBehaviors": setting}
+            self.write_info(CFBundleIdentifier=ID, **extra)
+            for way in ("absolute", "a link"):
+                with self.subTest(setting=setting, way=way):
+                    self.refuses(why, **self.each_way()[way])
+            self.refuses(why, env={"ELECTRON_RUN_AS_NODE": "1"}, dialogs=0)
+        self.write_info(CFBundleIdentifier=ID, AquaWebKitSDKAlignedBehaviors={key: True})
+        self.starts()
 
     def test_webkit(self):
         for version in ("9537.86.7", "9625.2.8.11.9.2", "9625.1"):

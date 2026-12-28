@@ -228,6 +228,31 @@ run_final.emit('completed', True)
         del self.reports['converted-named-stores']
         self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
 
+    def test_mixed_content_refusals_are_independent_of_receipts(self):
+        loader = self.reports['loader']
+        del loader['invalid']
+        rows = verify.judge(self.lines(), *self.data)
+        self.assertIn('mixed-content-setting: PASS', rows)
+        self.assertIn('bad-receipts: INCOMPLETE', rows)
+        for name in ('missing-behaviors', 'false-mixed-content'):
+            loader = self.reports['loader'] = test_final_loader.sample()
+            del loader[name]
+            rows = verify.judge(self.lines(), *self.data)
+            self.assertIn('mixed-content-setting: INCOMPLETE', rows)
+            self.assertIn('bad-receipts: PASS', rows)
+            self.assertEqual(rows[-1], 'stage2-final: INCOMPLETE')
+            for key, value in [('dialogs', loader['missing']['dialogs']), ('dialogs', []),
+                               ('exit', 0), ('markers', ['began']), ('events', ['launched'])]:
+                loader[name] = dict(test_final_loader.sample()[name], **{key: value})
+                rows = verify.judge(self.lines(), *self.data)
+                self.assertIn('mixed-content-setting: FAIL', rows)
+                self.assertIn('bad-receipts: PASS', rows)
+                self.assertEqual(rows[-1], 'stage2-final: FAIL')
+            del loader['valid']
+            self.assertEqual(self.verdict(), 'stage2-final: FAIL')
+            loader[name] = test_final_loader.sample()[name]
+            self.assertIn('mixed-content-setting: INCOMPLETE', verify.judge(self.lines(), *self.data))
+
     def test_named_stores_are_required(self):
         self.reports['named-stores']['again']['two']['cookie'] = 'first'
         self.assertEqual(self.verdict(), 'stage2-final: FAIL')

@@ -94,8 +94,8 @@ def measurement(name, result, apps=None):
         return 'FAIL'
     if name in final_apps.ROWS:
         return final_apps.judge(name, result)
-    if name in ('loader', 'bad-receipts'):
-        return final_loader.judge(result, name == 'bad-receipts')
+    if name == 'loader' or name in final_loader.REFUSALS:
+        return final_loader.judge(result, name)
     if name == 'converted-named-stores':
         return final_stores.converted(result)
     if name == 'named-stores':
@@ -178,7 +178,8 @@ def observations(data, table, cells, references, known, bridge, environment):
         rows.append((name, measurement(name, data.get('cross-app'))))
     for name in sorted(set(CHECKS) - {'cross-app'}):
         rows.append((name, measurement(name, data.get(name), data.get('cross-app'))))
-    rows.append(('bad-receipts', measurement('bad-receipts', data.get('loader'))))
+    for name in sorted(final_loader.REFUSALS):
+        rows.append((name, measurement(name, data.get('loader'))))
     fixtures = data.get('fixtures')
     rows.append(('distinct storage tokens', 'PASS' if (isinstance(fixtures, dict) and set(fixtures) == set(references)
                                                        and unique_stores(cells, fixtures)) else 'INCOMPLETE'))

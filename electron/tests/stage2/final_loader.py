@@ -6,10 +6,12 @@ import hashlib
 import io
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
 import tempfile
+from xml.parsers.expat import ExpatError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALLED = '/usr/local/mavergreen/recaulk/libexec/electron/runtime.dylib'
@@ -28,11 +30,19 @@ def reviewed():
         return set(line.split()[0] for line in pins if line.strip())
 
 
-def judge(report, negative=False):
+REFUSALS = {'bad-receipts': ('missing', 'invalid'),
+            'mixed-content-setting': ('missing-behaviors', 'false-mixed-content')}
+BEHAVIORS = 'AquaWebKitSDKAlignedBehaviors'
+SETTING = 'BlockOrUpgradeMixedContent'
+REFUSAL = BEHAVIORS + '.' + SETTING + ': expected Boolean true in Info.plist'
+
+
+def judge(report, check='loader'):
+    negative = check != 'loader'
     if not isinstance(report, dict):
         return 'INCOMPLETE'
     incomplete = False
-    for name in (('missing', 'invalid') if negative else ('valid',)):
+    for name in (REFUSALS[check] if negative else ('valid',)):
         row = report.get(name)
         if not isinstance(row, dict):
             incomplete = True
@@ -50,9 +60,13 @@ def judge(report, negative=False):
             incomplete = True
             continue
         if negative:
-            if events or code != 78 or len(dialogs) != 1 or "the app's receipt: file:" not in dialogs[0]:
+            if events or code != 78 or len(dialogs) != 1:
                 return 'FAIL'
-            if 'receipt.json' not in dialogs[0] or ('is not the hash of' in dialogs[0]) != (name == 'invalid'):
+            if check == 'mixed-content-setting':
+                if REFUSAL not in dialogs[0]:
+                    return 'FAIL'
+            elif ("the app's receipt: file:" not in dialogs[0] or 'receipt.json' not in dialogs[0]
+                  or ('is not the hash of' in dialogs[0]) != (name == 'invalid')):
                 return 'FAIL'
         elif code or dialogs or events[:1] != ['launched'] or markers != ['began', 'ready']:
             incomplete = True
@@ -61,9 +75,29 @@ def judge(report, negative=False):
     return 'PASS'
 
 
+def change_setting(path, name):
+    try:
+        with open(path, 'rb') as source:
+            info = plistlib.load(source) if hasattr(plistlib, 'load') else plistlib.readPlist(source)
+        setting = info[BEHAVIORS][SETTING]
+    except (ExpatError, KeyError, TypeError) as error:
+        raise ValueError('invalid template Info.plist: %s' % error)
+    if setting is not True:
+        raise ValueError('expected Boolean true in template')
+    if name == 'missing-behaviors':
+        del info[BEHAVIORS]
+    else:
+        info[BEHAVIORS][SETTING] = False
+    with open(path, 'wb') as target:
+        if hasattr(plistlib, 'dump'):
+            plistlib.dump(info, target)
+        else:
+            plistlib.writePlist(info, target)
+
+
 def launches(template, start):
     evidence = {}
-    for name in ('valid', 'missing', 'invalid'):
+    for name in ('valid',) + REFUSALS['bad-receipts'] + REFUSALS['mixed-content-setting']:
         home = None
         try:
             home = tempfile.mkdtemp(prefix='stage2-launch.')
@@ -75,6 +109,8 @@ def launches(template, start):
             elif name == 'invalid':
                 with open(os.path.join(receipt, 'receipt.json.sha256'), 'w') as f:
                     f.write('0' * 64 + '\n')
+            elif name in REFUSALS['mixed-content-setting']:
+                change_setting(os.path.join(bundle, 'Contents', 'Info.plist'), name)
             evidence[name] = start(bundle)
         except (IOError, OSError, ValueError) as error:
             print('launcher', name, error, file=sys.stderr)

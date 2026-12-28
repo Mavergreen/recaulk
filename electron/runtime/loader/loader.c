@@ -196,7 +196,9 @@ static CoreMain openCore(const EHNodeFacts *facts, int *node, char *why, size_t 
 
 // Of the app that EHReceiptOpenFor found the receipt in, whose Resources go to RESOURCES. ID is empty if there is none.
 // platform: started through a link to the executable, 10.9's main bundle has no identifier (measured, run.py)
-static void readBundle(const char *executable, char resources[PATH_MAX], char id[1024]) {
+// Check the converted bundle itself, including when the launcher was reached through a link.
+static void readBundle(const char *executable, char resources[PATH_MAX], char id[1024], int *blocksMixedContent) {
+    *blocksMixedContent = 0;
     char path[PATH_MAX];
     id[0] = resources[0] = 0;
     if (!realpath(executable, path)) return;
@@ -207,6 +209,10 @@ static void readBundle(const char *executable, char resources[PATH_MAX], char id
     CFBundleRef bundle = url ? CFBundleCreate(NULL, url) : NULL;
     CFStringRef is = bundle ? CFBundleGetIdentifier(bundle) : NULL;
     if (is && (CFGetTypeID(is) != CFStringGetTypeID() || !CFStringGetCString(is, id, 1024, kCFStringEncodingUTF8))) strcpy(id, "?");
+    CFDictionaryRef info = bundle ? CFBundleGetInfoDictionary(bundle) : NULL;
+    CFTypeRef behaviors = info ? CFDictionaryGetValue(info, CFSTR("AquaWebKitSDKAlignedBehaviors")) : NULL;
+    if (behaviors && CFGetTypeID(behaviors) == CFDictionaryGetTypeID())
+        *blocksMixedContent = CFDictionaryGetValue(behaviors, CFSTR("BlockOrUpgradeMixedContent")) == kCFBooleanTrue;
     if (bundle) CFRelease(bundle);
     if (url) CFRelease(url);
 }
@@ -308,12 +314,15 @@ __attribute__((visibility("default"))) int recaulk_electron_main(int argc, char 
     if (!receipt) return EHRefuse("the app's receipt", why, !asNode);
     asNode = asNode && runsAsNode(receipt);
 
-    readBundle(executable, resources, id);
+    int blocksMixedContent;
+    readBundle(executable, resources, id, &blocksMixedContent);
     if (!EHIsBundleId(id)) {
         if (*id) EHRefused(why, size, "%.80s is not one that this runtime takes", id);
         else EHRefused(why, size, "the app has none");
         return EHRefuse("CFBundleIdentifier", why, !asNode);
     }
+    if (!blocksMixedContent)
+        return EHRefuse("AquaWebKitSDKAlignedBehaviors.BlockOrUpgradeMixedContent", "expected Boolean true in Info.plist", !asNode);
     through.app = EHAppStateMake(content, receipt);
     if (!through.app) return EHRefuse("the app's receipt", "no memory", !asNode);
 

@@ -23,7 +23,7 @@ app = os.path.join(fixture.resources, 'app.asar')
 os.makedirs(mac)
 os.makedirs(app)
 shutil.copy(launcher, os.path.join(mac, 'z'))
-fixture.write_info(CFBundleIdentifier=run.ID, LSBackgroundOnly=True)
+fixture.write_app_info(CFBundleIdentifier=run.ID, LSBackgroundOnly=True)
 fixture.receipt = fixture.of(run.t.PASEO, WINDOW)
 fixture.write_receipt()
 with open(os.path.join(app, 'package.json'), 'w') as f:
@@ -41,7 +41,7 @@ for who in ('a', 'b', 'named'):
     fixture.app = os.path.join(out, who + '.app')
     shutil.copytree(os.path.join(out, 'Some.app'), fixture.app)
     fixture.resources = os.path.join(fixture.app, 'Contents', 'Resources')
-    fixture.write_info(CFBundleIdentifier='dev.mavergreen.test.store.' + who, LSBackgroundOnly=True)
+    fixture.write_app_info(CFBundleIdentifier='dev.mavergreen.test.store.' + who, LSBackgroundOnly=True)
     creations = [recorded(preload='app.asar/preload.js')]
     if who == 'named':
         creations.extend(recorded(preload='app.asar/preload.js', partition='persist:' + name)
@@ -115,7 +115,7 @@ for version in ('28.3.3', '44.12.2'):
         os.makedirs(mac)
         shutil.copy(launcher, os.path.join(mac, 'z'))
         identifier = 'dev.mavergreen.test.cells.' + who
-        fixture.write_info(CFBundleIdentifier=identifier, LSBackgroundOnly=True)
+        fixture.write_app_info(CFBundleIdentifier=identifier, LSBackgroundOnly=True)
         fixture_files.stage(who, os.path.join(fixture.resources, 'app.asar'))
         fixture.receipt = cell_receipt(version, cls, identifier)
         fixture.write_receipt()
