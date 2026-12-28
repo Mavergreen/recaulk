@@ -238,7 +238,31 @@ resource operations returning without a callback. The local page now
 records successful DOM insertions, return from fetch and XHR send,
 the first timer callback and document readiness. These are observations
 of page execution only. Server requests and successful loads are checked
-separately. These new fields remain UNVERIFIED on Mavericks.
+separately.
+
+### P0 with HTTPS first
+
+Run 52367263021 at `2b79aac` put the HTTP control second. Replaying
+job 161988820943 with `python3 -B electron/tests/probes/judge.py setup-raw.log`
+returned 1. The overlay failed again, including P2b and P4. Reading the
+three P0 records with `verify_panes.joined` gave the following results.
+
+| Variant | First HTTP timer | HTTP observation | HTTP callbacks | Served HTTPS callbacks |
+| --- | ---: | ---: | ---: | ---: |
+| plain | 16 ms | 11,276 ms | 0/6 | 6/6 |
+| plist | 15 ms | 11,304 ms | 0/6 | 5/6 |
+| spi | 15 ms | 11,273 ms | 0/6 | 5/6 |
+
+On all three HTTP pages, setup recorded all six operations and no
+exception. The document was still `loading` at the sample. The server
+recorded the control document and no control subresource requests,
+even for the script targeting the numeric loopback address. The stall
+stayed with HTTP when page order changed.
+
+Plain HTTPS loaded all six resources within 75 ms. For both settings,
+the frame callback remained pending and none of the six loads succeeded.
+P0 therefore still fails in plain mode and is inconclusive for both
+settings. What prevented the HTTP requests remains UNVERIFIED.
 
 ### Facts
 
@@ -568,11 +592,18 @@ above. Each returned exit 1 with zero analysis errors.
 | `fd9e9e0` | 6,020 | 715 | 4 |
 | `75033fc` with explicit loop bodies | 6,052 | 683 | 4 |
 | `75033fc` with the runtime changes in `2da60db` | 6,080 | 651 | 4 |
+| `930a83d` | 6,113 | 618 | 4 |
 
-The last build has four fewer sites and different machine code. Grouping
+The build with the runtime changes in `2da60db` has four fewer sites
+than the preceding build and different machine code. Grouping
 by function, selector and verdict showed no new unresolved or private
 calls. Three `_close` calls and one `paste:` remain private. These trials
 leave the pinned tools, atomic property and acceptance rules unchanged.
+
+Comparing the last two reports by site found 33 changes among 6,735
+sites, all from unresolved to supported. The instruction section had
+the same SHA-256 in both builds,
+`2ee02f258201fc0c6fe63682d022b32cf2297a840940475ad9fee309dd3b81d7`.
 
 ### Launcher and receipt checks
 
@@ -611,6 +642,22 @@ Ordinary core tests continue to use memory.
 Guest results remain UNVERIFIED. These checks do not measure Keychain
 isolation or enable any compatibility class in production.
 
+### Named stores in a converted app
+
+The separate `converted-named-stores` check launches one test app five
+times under the fresh guest account. It seeds two named partitions and
+the default store, then runs two instances together. Each instance records
+the other process ID. Both finish their initial reads before either writes,
+and both stay alive until both writes finish. The fourth launch clears
+`persist:one` through its case alias `persist:ONE`. The fifth checks that
+the clear persisted and the other two stores retained their values.
+
+The verifier checks cookies, local storage, IndexedDB, caches and service
+workers against successful writes. Missing controls leave the relevant
+reads incomplete. The check also requires the same receipt across all five
+launches and observations for all 15 windows. Guest timing and persistence
+remain UNVERIFIED. HTTP credential clearing is outside this check.
+
 ### Converted fixture apps
 
 The acceptance build stages the same fixture sources as the genuine
@@ -625,6 +672,10 @@ shares a home, port and token. Popup fixtures choose their own port.
 The driver takes that number from the fixture server's page URL and
 checks the page's answer separately. Missing observations leave the
 corresponding check incomplete.
+
+For the A3 popup check, the driver also requires a host observation of
+the control window followed by refusal of `webviewTag`. Whether the app
+sees an exception or a null result remains UNVERIFIED on Mavericks.
 
 The signing exception requires the unsigned diagnostic and exit status
 for both launchers, matched to the hashes observed at launch. On the
