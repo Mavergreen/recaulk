@@ -26,6 +26,8 @@ function: its own files and sockets; unlink and the files are below a scratch di
 function: starts the main process, which each program names itself
   posix_spawn posix_spawn_file_actions_addclose posix_spawn_file_actions_adddup2 posix_spawn_file_actions_destroy
   posix_spawn_file_actions_init
+function: reads the accepted classes and their partition constraints in memory
+  EHAllowsPersistentPartition
 function: this repository's own C
   EHAcceptAppUse EHAcceptArgument EHAcceptCreation EHAcceptExplain EHAcceptNames EHAcceptSwitch EHAppStateReceipt EHContentBuiltIn
   EHContentEntry EHContentStatus EHHas EHJSONCount EHReceiptVersion

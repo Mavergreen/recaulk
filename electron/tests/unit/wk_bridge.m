@@ -1,10 +1,16 @@
-// platform: 10.9 x86_64 with Aqua WebKit -- WKWebViews in no window, with stores that keep nothing
+// platform: 10.9 x86_64 with Aqua WebKit -- nonpersistent WKWebViews, windowless except in the guest paste children
 // spec: electron/runtime/host/EHWKBridge.h -- who may speak for a page, and in which document
 //
 //   usage: wk_bridge PORT DIR [CASE...]
 //     PORT  slow_server.py's; DIR  a scratch directory, which is also this program's home
-//     RECAULK_DISPOSABLE_GUEST=1 lets a case kill a page's process, and one use the general pasteboard.
+//     RECAULK_DISPOSABLE_GUEST=1 lets a case kill a page's process, and Run C check file paste.
 //   Prints "CASE wk NAME PASS", FAIL or NOTRUN and why. Exit 0: none failed.
+#import <errno.h>
+#import <pwd.h>
+#import <spawn.h>
+#import <sys/wait.h>
+#import "EHApp.h"
+#import "outside.h"
 #import <float.h>
 #import <libproc.h>
 #import <signal.h>
@@ -1635,20 +1641,105 @@ static void css_before_a_doctype(void) {
     [view close];
 }
 
-// UNVERIFIED: this has run nowhere yet
-static void pasted_files_are_noted(void) {
+// wkMain installs stand-ins for activation, windows and the pasteboard. Only the
+// disposable guest's fresh account runs the two real actions, each in a new process.
+static char *programPath;
+static BOOL pasteGuest(void) {
+    const char *asked = getenv("RECAULK_ELECTRON_PROBES"), *guest = getenv("RECAULK_DISPOSABLE_GUEST");
+    if (!guest || strcmp(guest, "1") || !asked || strcmp(asked, "true") ||
+        access("/usr/local/sbin/guest-macosx-shutdown", X_OK)) return NO;
+    struct passwd *user = getpwuid(getuid());
+    return user && !strcmp(user->pw_name, "freshprobe");
+}
+
+static void guestPaste(BOOL menu) {
     if (!isGuest()) return;
+    if (!pasteGuest()) { gNotRun = "requires the disposable guest and freshprobe"; return; }
+    extern char **environ;
+    char *args[] = {programPath, "--guest-paste", menu ? "menu" : "command", NULL};
+    pid_t child;
+    fflush(stdout);
+    int error = posix_spawn(&child, programPath, NULL, NULL, args, environ);
+    CHECK(!error, @"paste child: %s", strerror(error));
+    if (error) return;
+    int status = 0;
+    pid_t result;
+    do { result = waitpid(child, &status, 0); } while (result < 0 && errno == EINTR);
+    CHECK(result == child && WIFEXITED(status) && WEXITSTATUS(status) == 0, @"paste child status %d", status);
+}
+
+static void pasted_files_are_noted(void) { guestPaste(NO); }
+static void menu_pasted_files_are_noted(void) { guestPaste(YES); }
+
+// spec: EHApp.m buildMenuFromTemplate: and applyRole:toItem: -- nil target, down the responder chain.
+@interface EHApp (PasteTest)
+- (NSMenu *)buildMenuFromTemplate:(NSArray *)items;
+@end
+
+// As in stage2/host.m, dispatch AppKit events while waiting for activation and input.
+static BOOL pasteUntil(double seconds, BOOL (^done)(void)) {
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    while (!done() && [end timeIntervalSinceNow] > 0) {
+        @autoreleasepool {
+            NSEvent *event = [NSApp nextEventMatchingMask:NSAnyEventMask untilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]
+                                                   inMode:NSDefaultRunLoopMode dequeue:YES];
+            if (event) [NSApp sendEvent:event];
+        }
+    }
+    return done();
+}
+
+static void pasteInWindow(BOOL menu) {
     Ears *host = ears();
-    NSString *path = fileFor(@"pasted.txt", @"text");
-    id<EHEngineView> view = viewOf(host, 1, @"const { webUtils } = require('electron'); addEventListener('paste', (e) => ipcRenderer.send('pasted', webUtils.getPathForFile(e.clipboardData.files[0])));");
-    load(host, view, @"a", @"<body contenteditable>x</body>");
-    value(view, @"document.body.focus(); ''");
-    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
-    [pasteboard declareTypes:@[NSFilenamesPboardType] owner:nil];
-    [pasteboard setPropertyList:@[path] forType:NSFilenamesPboardType];
-    [view performEditingCommand:@"paste"];
-    CHECK(waitFor(^BOOL { return [[host on:@"pasted"] count] > 0; }) && [[host on:@"pasted"] isEqual:@[path]], @"%@", host->heard);
-    [view close];
+    NSString *path = fileFor(menu ? @"menu-paste.txt" : @"command-paste.txt", @"text");
+    id<EHEngineView> view = viewOf(host, 1,
+        @"const { webUtils } = require('electron'); addEventListener('paste', (e) => {"
+         "const files = e.clipboardData.files; ipcRenderer.send('pasted', files.length === 1 ? "
+         "webUtils.getPathForFile(files[0]) : 'unexpected file count: ' + files.length); });");
+    CHECK(view && pageOf(view));
+    if (!view || !pageOf(view)) return;
+    NSWindow *window = [[[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 300, 200)
+        styleMask:NSTitledWindowMask backing:NSBackingStoreBuffered defer:NO] autorelease];
+    [window setReleasedWhenClosed:NO];
+    [window setContentView:[view view]];
+    @try {
+        EHApp *app = [[[EHApp alloc] initWithEngine:gEngine] autorelease];
+        NSMenu *main = [app buildMenuFromTemplate:@[@{@"label": @"Test", @"submenu": @[]},
+            @{@"label": @"Edit", @"submenu": @[@{@"label": @"Paste", @"role": @"paste"}]}]];
+        [NSApp setMainMenu:main];
+        [NSApp activateIgnoringOtherApps:YES];
+        [window makeKeyAndOrderFront:nil];
+        load(host, view, @"a", @"<body contenteditable>x</body>");
+        CHECK([window makeFirstResponder:pageOf(view)]);
+        BOOL focused = pasteUntil(5, ^BOOL {
+            id responder = [window firstResponder];
+            return [NSApp isActive] && [window isKeyWindow] && [responder isKindOfClass:[NSView class]] &&
+                   (responder == pageOf(view) || [responder isDescendantOf:pageOf(view)]);
+        });
+        CHECK(focused, @"first responder %@", [window firstResponder]);
+        if (!focused) return;
+        CHECK([value(view, @"document.body.focus(); String(document.hasFocus() && document.activeElement === document.body)") isEqual:@"true"]);
+        if (gFailures || gNotRun) return;
+        NSPasteboard *board = [NSPasteboard generalPasteboard];
+        [board declareTypes:@[NSFilenamesPboardType] owner:nil];
+        CHECK([board setPropertyList:@[path] forType:NSFilenamesPboardType]);
+        CHECK([[board propertyListForType:NSFilenamesPboardType] isEqual:@[path]]);
+        if (gFailures) return;
+        if (menu) {
+            NSMenu *edit = [[main itemAtIndex:1] submenu];
+            NSMenuItem *item = [edit itemAtIndex:0];
+            CHECK([item action] == @selector(paste:) && ![item target] && [item isEnabled]);
+            if (gFailures) return;
+            [edit performActionForItemAtIndex:0];
+        } else {
+            [view performEditingCommand:@"paste"];
+        }
+        CHECK(pasteUntil(10, ^BOOL { return [[host on:@"pasted"] count] > 0; }));
+        CHECK([[host on:@"pasted"] isEqual:@[path]], @"%@", host->heard);
+    } @finally {
+        [view close];
+        [window close];
+    }
 }
 
 #pragma mark -
@@ -1722,12 +1813,32 @@ static const EHCase kCases[] = {
     CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(app_decides_if_it_stays), CASE(app_hears_first_of_the_page), CASE(app_answers_too_late), CASE(app_is_asked_once_for_all_frames), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
     CASE(page_may_stay_open), CASE(page_may_refuse_to_go), CASE(frame_may_refuse_to_go), CASE(leaves_when_asked), CASE(stuck_page_still_leaves), CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
     CASE(evaluate_values), CASE(evaluate_under_a_policy), CASE(file_page_shows_files), CASE(file_page_fetches_a_file), CASE(joined_text), CASE(what_a_preload_is_told),
-    CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(webview_attach_refused), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted), CASE(closed_views),
+    CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(webview_attach_refused), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted), CASE(menu_pasted_files_are_noted), CASE(closed_views),
 };
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 
 int main(int argc, char **argv) {
+    programPath = argv[0];
     leaveNoCrashReport();
+    if (argc >= 2 && !strcmp(argv[1], "--guest-paste")) {
+        if (argc != 3 || !pasteGuest() || (strcmp(argv[2], "command") && strcmp(argv[2], "menu"))) return 2;
+        alarm(90);
+        @autoreleasepool {
+            const char *scratch = getenv("CFFIXED_USER_HOME");
+            if (!scratch || !*scratch || !hasScratchHome()) return 2;
+            char directory[PATH_MAX];
+            if (![NSHomeDirectory() getFileSystemRepresentation:directory maxLength:sizeof directory]) return 2;
+            if (strlcat(directory, "/paste.XXXXXX", sizeof directory) >= sizeof directory || !mkdtemp(directory)) return 2;
+            gDirectory = [@(directory) retain];
+            gCase = argv[2];
+            gForms = &kForms;
+            if (![[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyAccessory]) return 2;
+            [NSApp finishLaunching];
+            gEngine = [wkTestEngine() retain];
+            pasteInWindow(!strcmp(argv[2], "menu"));
+            return (gFailures || gNotRun) ? 1 : 0;
+        }
+    }
     @autoreleasepool {
         NSData *data = [NSJSONSerialization dataWithJSONObject:loadedWebKit() options:0 error:NULL];
         if (data) printf("BRIDGE-WEBKIT %.*s\n", (int)[data length], (const char *)[data bytes]);

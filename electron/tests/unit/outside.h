@@ -10,3 +10,5 @@
 //   Call it before the host can run, and after setActivationPolicy:. A program's own stand-ins come after it, and win.
 #import <Foundation/Foundation.h>
 BOOL standInForOutside(NSMutableArray *calls);
+// Also checked before the disposable guest runs its real paste tests.
+BOOL hasScratchHome(void);

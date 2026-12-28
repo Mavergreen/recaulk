@@ -192,7 +192,7 @@ static BOOL standInAt(Class owner, SEL selector, Class *all, unsigned count, BOO
 }
 
 // platform: CFFIXED_USER_HOME moves NSHomeDirectory() on 10.9, and HOME alone doesn't
-static BOOL hasScratchHome(void) {
+BOOL hasScratchHome(void) {
     struct passwd *user = getpwuid(getuid());
     char its[PATH_MAX], theirs[PATH_MAX];
     return user && realpath(user->pw_dir, theirs) && realpath([NSHomeDirectory() fileSystemRepresentation], its) && strcmp(its, theirs) != 0;

@@ -386,8 +386,23 @@ The analyzer left the `_close` calls unresolved. The count of private
 calls can change as receiver types become known.
 
 No additional exception is approved. File paste remains UNVERIFIED.
-The disposable guest case `pasted_files_are_noted` covers the editing
-command. The application menu also needs a test with a focused window.
+Run C requires separate results for the editing command
+(`pasted_files_are_noted`) and the application menu
+(`menu_pasted_files_are_noted`). Each runs in its own process in the
+disposable guest's fresh account, with a scratch home and an active
+window. The menu case uses the host's Paste role with a nil target.
+Both require the preload to report the pasted file's exact path.
+The ordinary windowless driver substitutes a private pasteboard and
+suppresses window activation, so it cannot establish either result.
+
+Locally, both `wk_bridge --guest-paste menu` and
+`wk_bridge --guest-paste command` returned 2 with guest flags unset.
+`sh tests/electron/outside.sh` printed `outside OK`.
+`sh electron/tests/unit/run-unit.sh BINDIR wk_bridge` reported 50 PASS
+and five NOTRUN, including both paste cases. The 19 final verifier
+tests passed under Python 2.7 and Python 3, including removal of
+either case from both the report and the inventory.
+
 Repeat strict analysis with the pinned tool once it supports the overlay,
 with matching build evidence and the final installation layout.
 

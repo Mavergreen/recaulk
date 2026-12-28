@@ -119,7 +119,7 @@ def judge(lines, table, cells, references, known, bridge, environment=()):
     complete = isinstance(units, dict) and all(isinstance(v, list) and all(isinstance(s, STRING) for s in v)
                                                for v in units.values())
     rows.append(('units', final_units.judge(units if complete else {}, table)))
-    for case in ('page_process_dies', 'back_to_a_kept_page'):
+    for case in ('page_process_dies', 'back_to_a_kept_page', 'pasted_files_are_noted', 'menu_pasted_files_are_noted'):
         observed = [line.split()[3:4] for line in units.get('wk_bridge', [])
                     if line.split()[:3] == ['CASE', 'wk', case]] if complete else []
         rows.append((case, 'PASS' if observed == [['PASS']] else 'INCOMPLETE'))

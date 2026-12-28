@@ -21,7 +21,8 @@ class Acceptance(unittest.TestCase):
         fixture = test_final_cells.Cells('test_complete')
         fixture.setUp()
         self.data = (units.table, [fixture.cell], {'44.12.2': fixture.genuine}, fixture.known,
-                     ['page_process_dies', 'back_to_a_kept_page', 'claims'])
+                     ['page_process_dies', 'back_to_a_kept_page', 'pasted_files_are_noted',
+                      'menu_pasted_files_are_noted', 'claims'])
         self.reports = dict(verify.CHECKS)
         self.reports['loader'] = test_final_loader.sample()
         self.reports['cross-app'] = test_final_apps.sample()
@@ -30,7 +31,7 @@ class Acceptance(unittest.TestCase):
         self.reports.update(completed=True, webkit={'version': verify.probes.AQUA_WEBKIT,
                             'mapped_current_version': verify.probes.AQUA_WEBKIT_MAPPED,
                             'path': verify.probes.WEBKIT_FRAMEWORK + 'Versions/A/WebKit'})
-        units.units['wk_bridge'][0:0] = ['CASE wk page_process_dies PASS', 'CASE wk back_to_a_kept_page PASS']
+        units.units['wk_bridge'][0:0] = ['CASE wk %s PASS' % name for name in self.data[-1][:-1]]
         self.reports.update({'blocks': {'cap:node-keychain': 'signing'}, 'units': units.units,
                              'fixtures': {'44.12.2': {'A1': fixture.answers}}})
 
@@ -121,6 +122,20 @@ class Acceptance(unittest.TestCase):
         self.setUp()
         self.reports.pop('completed', None)
         self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
+
+    def test_both_paste_routes_are_required_even_with_an_old_inventory(self):
+        for case in ('pasted_files_are_noted', 'menu_pasted_files_are_noted'):
+            self.setUp()
+            row = 'CASE wk %s PASS' % case
+            self.reports['units']['wk_bridge'].remove(row)
+            self.data[-1].remove(case)
+            self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
+            self.setUp()
+            results = verify.judge(self.lines(), *self.data)
+            self.assertIn(case + ': PASS', results)
+            lines = self.reports['units']['wk_bridge']
+            lines[lines.index(row)] = 'CASE wk %s NOTRUN' % case
+            self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
 
     def test_inventory_tracks_every_case(self):
         import re
