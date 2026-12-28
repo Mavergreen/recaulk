@@ -43,8 +43,10 @@ static BOOL isHere(NSError **error) {
 
 // NULL: it isn't text, or C can't hold all of it. Good for as long as the autorelease pool.
 static const char *textOf(id x) {
-    const char *text = [x isKindOfClass:[NSString class]] ? [x UTF8String] : NULL;
-    return text && strlen(text) == [x lengthOfBytesUsingEncoding:NSUTF8StringEncoding] ? text : NULL;
+    if (![x isKindOfClass:[NSString class]]) return NULL;
+    NSString *string = x;
+    const char *text = [string UTF8String];
+    return text && strlen(text) == [string lengthOfBytesUsingEncoding:NSUTF8StringEncoding] ? text : NULL;
 }
 
 @interface EHAcceptedCreation () {
@@ -77,31 +79,35 @@ static BOOL add(EHText *to, id x, int depth) {
     if (text) EHTextString(to, text);
     else if (x == [NSNull null]) EHTextAdd(to, "null");
     else if ([x isKindOfClass:[EHAcceptedCreation class]]) EHTextValue(to, ((EHAcceptedCreation *)x)->_asked);
-    else if (x == (id)kCFBooleanTrue || x == (id)kCFBooleanFalse) EHTextAdd(to, [x boolValue] ? "true" : "false");
-    else if ([x isKindOfClass:[NSNumber class]] && isfinite([x doubleValue])) {
+    else if (x == (id)kCFBooleanTrue || x == (id)kCFBooleanFalse) EHTextAdd(to, x == (id)kCFBooleanTrue ? "true" : "false");
+    else if ([x isKindOfClass:[NSNumber class]]) {
+        NSNumber *numeric = x;
+        if (!isfinite([numeric doubleValue])) return NO;
         BOOL isDouble = CFNumberIsFloatType((CFNumberRef)x) != 0;
-        if (isDouble) snprintf_l(number, sizeof number, NULL, "%.17g", [x doubleValue]);
-        EHTextAdd(to, isDouble ? number : [[x stringValue] UTF8String]);
+        if (isDouble) snprintf_l(number, sizeof number, NULL, "%.17g", [numeric doubleValue]);
+        EHTextAdd(to, isDouble ? number : [[numeric stringValue] UTF8String]);
     } else if ([x isKindOfClass:[NSArray class]]) {
         const char *before = "[";
-        for (id i in x) {
+        NSArray *items = x;
+        for (id i in items) {
             EHTextAdd(to, before);
             if (!add(to, i, depth + 1)) return NO;
             before = ",";
         }
-        EHTextAdd(to, [x count] ? "]" : "[]");
+        EHTextAdd(to, [items count] ? "]" : "[]");
     } else if ([x isKindOfClass:[NSDictionary class]]) {
         const char *before = "{";
-        for (id key in x) {
+        NSDictionary *entries = x;
+        for (id key in entries) {
             const char *name = textOf(key);
             if (!name) return NO;
             EHTextAdd(to, before);
             EHTextString(to, name);
             EHTextAdd(to, ":");
-            if (!add(to, x[key], depth + 1)) return NO;
+            if (!add(to, entries[key], depth + 1)) return NO;
             before = ",";
         }
-        EHTextAdd(to, [x count] ? "}" : "{}");
+        EHTextAdd(to, [entries count] ? "}" : "{}");
     } else return NO;
     return !to->failed;
 }
@@ -151,8 +157,9 @@ static NSDictionary *wholeOf(NSDictionary *creation, NSMutableDictionary *uncarr
     NSDictionary *from = whole[@"opener"];
     if (!whole || ![from isKindOfClass:[NSDictionary class]]) return whole;
     if (![from[@"creation"] isKindOfClass:[EHAcceptedCreation class]] || ![from[@"hooks"] isKindOfClass:[NSDictionary class]]) return nil;
-    for (id name in from[@"hooks"]) {
-        NSDictionary *hook = carriedOf(from[@"hooks"][name], HookDepth, uncarried);
+    NSDictionary *givenHooks = from[@"hooks"];
+    for (id name in givenHooks) {
+        NSDictionary *hook = carriedOf(givenHooks[name], HookDepth, uncarried);
         if (!hook) return nil;      // it can't be put in hooks: that raises
         hooks[name] = hook;
     }
@@ -165,7 +172,8 @@ static NSDictionary *wholeOf(NSDictionary *creation, NSMutableDictionary *uncarr
 static NSString *namesOf(NSDictionary *uncarried) {
     NSMutableArray *each = [NSMutableArray array];
     for (NSString *name in [[uncarried allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-        [each addObject:name == Unnamed ? name : [uncarried[name] length] ? [NSString stringWithFormat:@"%@, which is %@", name, uncarried[name]]
+        NSString *description = uncarried[name];
+        [each addObject:name == Unnamed ? name : [description length] ? [NSString stringWithFormat:@"%@, which is %@", name, description]
                                                : [name stringByAppendingString:@", which can't be read"]];
     }
     return [each componentsJoinedByString:@"; "];

@@ -32,14 +32,15 @@ static NSString *text(id x) {
 // The app's name and version as Electron has them (read, shell/common/application_info.cc and lib/browser/init.ts at 28.3.3)
 static NSDictionary *packageOf(NSString *payload, const EHReceipt *receipt) {
     NSData *data = [NSData dataWithContentsOfFile:[payload stringByAppendingPathComponent:@"package.json"]];
-    id package = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-    if (![package isKindOfClass:[NSDictionary class]]) package = @{};
+    id decoded = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+    NSDictionary *package = [decoded isKindOfClass:[NSDictionary class]] ? decoded : @{};
     const char *bundles = EHJSONString(EHJSONMember(EHJSONMember(EHJSONMember(EHReceiptRoot(receipt), "input"), "bundle"), "version"));
     return @{@"name": text(package[@"productName"]) ?: text(package[@"name"]) ?: @"Electron", @"version": text(package[@"version"]) ?: (bundles ? @(bundles) : nil) ?: @"0.0.0"};
 }
 
 static NSString *userAgent(NSDictionary *package, NSString *electron, NSString *chrome) {
-    NSString *name = [package[@"name"] stringByReplacingOccurrencesOfString:@" " withString:@""];
+    NSString *product = package[@"name"];
+    NSString *name = [product stringByReplacingOccurrencesOfString:@" " withString:@""];
     NSString *app = [name isEqual:@"Electron"] ? @"" : [NSString stringWithFormat:@"%@/%@ ", name, package[@"version"]];
     return [NSString stringWithFormat:@"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) %@Chrome/%@ "
         @"Electron/%@ Safari/537.36", app, chrome, electron];

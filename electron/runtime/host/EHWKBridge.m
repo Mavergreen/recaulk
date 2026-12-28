@@ -85,9 +85,10 @@ static NSString *numberText(double number) {
 static void writeValue(id value, NSMutableArray *waiting, NSMutableString *out) {
     if (!value) [out appendString:@"{\"u\":0}"];
     else if (value == [NSNull null]) [out appendString:@"null"];
-    else if (value == (id)kCFBooleanTrue || value == (id)kCFBooleanFalse) [out appendString:[value boolValue] ? @"true" : @"false"];
+    else if (value == (id)kCFBooleanTrue || value == (id)kCFBooleanFalse) [out appendString:value == (id)kCFBooleanTrue ? @"true" : @"false"];
     else if ([value isKindOfClass:[NSNumber class]]) {
-        double number = [value doubleValue];
+        NSNumber *numeric = value;
+        double number = [numeric doubleValue];
         if (isnan(number)) [out appendString:@"{\"n\":\"NaN\"}"];
         else if (isinf(number)) [out appendString:number > 0 ? @"{\"n\":\"Infinity\"}" : @"{\"n\":\"-Infinity\"}"];
         else if (number == 0 && signbit(number)) [out appendString:@"{\"n\":\"-0\"}"];
@@ -108,21 +109,24 @@ NSString *EHWKCloneText(id value) {
         id node = nodes[i];
         if (i) [out appendString:@","];
         if ([node isKindOfClass:[NSArray class]]) {
-            [out appendFormat:@"[\"array\",%lu", (unsigned long)[node count]];
-            for (NSUInteger at = 0; at < [node count]; at++) {
+            NSArray *items = node;
+            [out appendFormat:@"[\"array\",%lu", (unsigned long)[items count]];
+            for (NSUInteger at = 0; at < [items count]; at++) {
                 [out appendFormat:@",%lu,", (unsigned long)at];
-                writeValue(node[at], nodes, out);
+                writeValue(items[at], nodes, out);
             }
         } else if ([node isKindOfClass:[NSDate class]]) {
+            NSDate *date = node;
             [out appendString:@"[\"date\","];
-            writeValue(@(floor([node timeIntervalSince1970] * 1000)), nodes, out);
+            writeValue(@(floor([date timeIntervalSince1970] * 1000)), nodes, out);
         } else {
             [out appendString:@"[\"object\""];
-            for (id key in [node isKindOfClass:[NSDictionary class]] ? node : nil) {
+            NSDictionary *entries = [node isKindOfClass:[NSDictionary class]] ? node : nil;
+            for (id key in entries) {
                 [out appendString:@","];
                 writeString([key description], out);
                 [out appendString:@","];
-                writeValue(node[key], nodes, out);
+                writeValue(entries[key], nodes, out);
             }
         }
         [out appendString:@"]"];

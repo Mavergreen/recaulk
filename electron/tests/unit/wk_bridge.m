@@ -466,6 +466,7 @@ static void clone_text(void) {
         {1.25e-7, @"1.25e-7"}, {DBL_MAX, @"1.7976931348623157e+308"}, {5e-324, @"5e-324"}, {9007199254740993.0, @"9007199254740992"}, {0.012, @"0.012"}, {120, @"120"}};
     for (size_t i = 0; i < sizeof numbers / sizeof numbers[0]; i++) each(@(numbers[i].number), numbers[i].text);
     each(@[@[@1, @[@2]], @{@"deep": @{@"er": @[@3]}}, @[@4]], @"[[1,[2]],{\"deep\":{\"er\":[3]}},[4]]");
+    each([NSDate dateWithTimeIntervalSince1970:1.25], @"\"1970-01-01T00:00:01.250Z\"");
     each(@{}, @"{}"); each(@[], @"[]");
     [text appendString:@"]"];
     [view pushMessage:wkEvent(@"value", @[written, text]) toFrame:nil];
