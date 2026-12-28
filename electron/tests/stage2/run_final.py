@@ -136,6 +136,10 @@ def storage_checks():
                                      str(server.server_port), folder, phase], env=env)
         emit('named-stores', storage_launches(folder, start))
         try:
+            emit('converted-named-stores', verify.final_stores.measure(server.server_port, storage_launches))
+        except (IOError, OSError, ValueError, TypeError, KeyError) as error:
+            print('converted store fixture unavailable', error, file=sys.stderr)
+        try:
             emit('cross-app', verify.final_apps.measure(server.server_port))
         except (IOError, OSError, ValueError) as error:
             print('cross-app fixture unavailable', error, file=sys.stderr)

@@ -25,6 +25,7 @@ build_runtime() {
 }
 build_runtime recaulk-electron
 build_runtime revision-2 --revision-2
+build_runtime named-stores --revision-2 --named-stores
 # As in tests/electron/core-build.sh, use the matching libnode without changing the guest baseline.
 mkdir "$D/loader/prefixes"
 mv "$D/deps/node24" "$D/deps/libcxx22" "$D/loader/prefixes/"

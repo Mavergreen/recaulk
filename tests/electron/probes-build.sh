@@ -65,7 +65,8 @@ for_mavericks() {
   awk '$1 == "cmd" { dylib = ($2 ~ /_DYLIB$/ && $2 != "LC_ID_DYLIB") } dylib && $1 == "name" { print $2 }' "$D/load" > "$D/dylibs"
   foreign="$(grep -v -e '^/usr/lib/' -e '^/System/Library/Frameworks/' "$D/dylibs" || :)"
   if [ "$1" = "$OUT/probes/stage2/loader/recaulk-electron/core.dylib" ] ||
-     [ "$1" = "$OUT/probes/stage2/loader/revision-2/core.dylib" ]; then
+     [ "$1" = "$OUT/probes/stage2/loader/revision-2/core.dylib" ] ||
+     [ "$1" = "$OUT/probes/stage2/loader/named-stores/core.dylib" ]; then
     # spec: tests/electron/core-build.sh -- exactly these two libraries before the system frameworks
     [ "$(head -2 "$D/dylibs" | xargs)" = '@rpath/libnode.137.dylib @rpath/libc++.1.dylib' ] || bad "wrong core dependencies"
     foreign=$(sed 1,2d "$D/dylibs" | grep -v -e '^/usr/lib/' -e '^/System/Library/Frameworks/' || :)
@@ -129,7 +130,10 @@ with open(sys.argv[1]) as f:
     grep -Fq "<string>dev.mavergreen.test.store.$app</string>" "$contents/Info.plist" || bad "wrong bundle id for $app"
     cmp -s electron/tests/loader/store-app.js "$contents/Resources/app.asar/main.js" || bad "wrong storage program for $app"
   done
-  for lib in recaulk-electron revision-2; do
+  contents="$fixture/named.app/Contents"
+  cmp -s "$OUT/probes/stage2/launcher" "$contents/MacOS/z" || bad "wrong named-store launcher"
+  cmp -s electron/tests/loader/named-stores.js "$contents/Resources/app.asar/main.js" || bad "wrong named-store program"
+  for lib in recaulk-electron revision-2 named-stores; do
     check_fixture_paths "$fixture/$lib/core.dylib" '@loader_path/prefixes/node24/lib @loader_path/prefixes/libcxx22/lib'
     for image in runtime core; do
       b="$fixture/$lib/$image.dylib"

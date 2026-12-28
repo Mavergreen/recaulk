@@ -37,15 +37,24 @@ app.whenReady().then(() => {
 });
 """)
 
-for who in ('a', 'b'):
+for who in ('a', 'b', 'named'):
     fixture.app = os.path.join(out, who + '.app')
     shutil.copytree(os.path.join(out, 'Some.app'), fixture.app)
     fixture.resources = os.path.join(fixture.app, 'Contents', 'Resources')
     fixture.write_info(CFBundleIdentifier='dev.mavergreen.test.store.' + who, LSBackgroundOnly=True)
-    fixture.receipt = fixture.of(run.t.PASEO, recorded(preload='app.asar/preload.js'))
+    creations = [recorded(preload='app.asar/preload.js')]
+    if who == 'named':
+        creations.extend(recorded(preload='app.asar/preload.js', partition='persist:' + name)
+                         for name in ('one', 'ONE', 'two'))
+    fixture.receipt = fixture.of(run.t.PASEO, *creations)
+    if who == 'named':
+        fixture.receipt['input']['bundle'].update(identifier='dev.mavergreen.test.store.named', executable='z')
+        exe, = [row for row in fixture.receipt['files']['outputs'] if row['path'] == 'Contents/MacOS/Sample']
+        exe.update(path='Contents/MacOS/z', sha256=hashlib.sha256(Path(launcher).read_bytes()).hexdigest())
     fixture.write_receipt()
     payload = os.path.join(fixture.resources, 'app.asar')
-    shutil.copy(os.path.join(os.path.dirname(__file__), 'store-app.js'), os.path.join(payload, 'main.js'))
+    script = 'named-stores.js' if who == 'named' else 'store-app.js'
+    shutil.copy(os.path.join(os.path.dirname(__file__), script), os.path.join(payload, 'main.js'))
     with open(os.path.join(payload, 'preload.js'), 'w') as f:
         f.write("'use strict';\n")
 

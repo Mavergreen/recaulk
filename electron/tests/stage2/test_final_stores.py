@@ -26,6 +26,44 @@ def sample():
             'overlap': {'holder': 42, 'peer': 43, 'ready': True, 'alive_after_peer': True}}
 
 
+def converted():
+    import final_loader
+    return {'data': sample(), 'launcher': sorted(final_loader.reviewed())[0],
+            'launches': [{'receipt': 'd' * 64, 'content': 2} for _ in range(5)],
+            'identified': 5, 'windows': 15,
+            'instances': {'hold': {'pid': 6, 'other': 7}, 'peer': {'pid': 7, 'other': 6}}}
+
+
+class Converted(unittest.TestCase):
+    def test_engine_alone_cannot_establish_converted_stores(self):
+        self.assertEqual(stores.converted(sample()), 'INCOMPLETE')
+        self.assertEqual(stores.converted(converted()), 'PASS')
+        for key in converted():
+            result = converted()
+            del result[key]
+            self.assertEqual(stores.converted(result), 'INCOMPLETE', key)
+
+    def test_both_instances_and_the_same_receipt_are_required(self):
+        for key, value in [('pid', True), ('pid', 6), ('other', 7), ('other', None)]:
+            result = converted()
+            result['instances']['peer'][key] = value
+            self.assertEqual(stores.converted(result), 'INCOMPLETE')
+        for key, value in [('receipt', 'e' * 64), ('content', 1)]:
+            result = converted()
+            result['launches'][2][key] = value
+            self.assertEqual(stores.converted(result), 'INCOMPLETE')
+        for key, value in [('launcher', 'a' * 64), ('identified', 4), ('windows', 14)]:
+            result = converted()
+            result[key] = value
+            self.assertEqual(stores.converted(result), 'INCOMPLETE')
+
+    def test_wrong_read_survives_an_incomplete_launch_record(self):
+        result = converted()
+        result['data']['again']['two']['cookie'] = 'first'
+        result['launches'].pop()
+        self.assertEqual(stores.converted(result), 'FAIL')
+
+
 class Stores(unittest.TestCase):
     def test_driver_overlaps_and_reads_only_successful_launches(self):
         import run_final

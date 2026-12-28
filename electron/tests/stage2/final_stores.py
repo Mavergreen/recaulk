@@ -69,3 +69,80 @@ def judge(report):
     absent = confirmed(cleared.get('one') if isinstance(cleared, dict) else None, 'absent')
     check_all(report.get('again'), absent, two, default)
     return 'FAIL' if 'FAIL' in rows else 'INCOMPLETE' if rows else 'PASS'
+
+
+def converted(report):
+    """A separate result for the five launches through the converted app."""
+    import final_loader
+    import re
+    if not isinstance(report, dict):
+        return 'INCOMPLETE'
+    outcome = judge(report.get('data'))
+    if outcome != 'PASS':
+        return outcome
+    try:
+        runs = report['launches']
+        digest = runs[0]['receipt']
+        # Four seed windows, one holder, two in the peer, then four each for clear and again.
+        if (report['launcher'] not in final_loader.reviewed()
+                or not isinstance(runs, list) or len(runs) != 5 or not re.match(r'^[0-9a-f]{64}\Z', digest)
+                or any(row['receipt'] != digest or type(row['content']) is not int or row['content'] != 2
+                       for row in runs)
+                or type(report['identified']) is not int or report['identified'] != 5
+                or type(report['windows']) is not int or report['windows'] != 15):
+            return 'INCOMPLETE'
+        pair = report['instances']
+        ids = [pair[role][key] for role in ('hold', 'peer') for key in ('pid', 'other')]
+        holder, saw_peer, peer, saw_holder = ids
+        if (any(type(pid) is not int or pid <= 0 for pid in ids)
+                or holder == peer or saw_peer != peer or saw_holder != holder):
+            return 'INCOMPLETE'
+    except (KeyError, IndexError, TypeError):
+        return 'INCOMPLETE'
+    return 'PASS'
+
+
+def measure(port, storage_launches):
+    import final_loader as loader
+    import json
+    import os
+    import shutil
+    import tempfile
+    loader.check_location()
+    home = tempfile.mkdtemp(prefix='stage2-named.')
+    try:
+        bundle = os.path.join(home, 'named.app')
+        shutil.copytree(os.path.join(loader.HERE, 'loader', 'named.app'), bundle)
+        loader.install_runtime(home, 'named-stores')
+        folder = os.path.join(home, 'phases')
+        os.mkdir(folder)
+        report = {}
+
+        def start(phase):
+            args = ['phase=' + phase, 'folder=' + folder, 'port=%d' % port]
+            child, digest = loader.begin(bundle, stores=True, arguments=args)
+            report['launcher'] = digest
+            return child
+
+        report['data'] = storage_launches(folder, start)
+        report['instances'] = {}
+        for role in ('hold', 'peer'):
+            path = os.path.join(folder, role + '-done')
+            if os.path.exists(path):
+                with open(path) as source:
+                    report['instances'][role] = json.load(source)
+        report['identified'] = loader.lines(os.path.join(home, 'calls')).count('guest identified stores')
+        log = os.path.join(home, 'Library', 'Logs', 'dev.mavergreen.test.store.named',
+                           'drydock-electron', 'observations.jsonl')
+        report['windows'] = 0
+        report['launches'] = []
+        for line in loader.lines(log):
+            row = json.loads(line)
+            event = row['event']
+            if event['kind'] == 'launched':
+                report['launches'].append(dict(receipt=row['receipt'], content=row['runtime']['content']))
+            if event == {'kind': 'configuration-created', 'creation': 'browser-window', 'class': 'A1-sandboxed'}:
+                report['windows'] += 1
+        return report
+    finally:
+        shutil.rmtree(home)

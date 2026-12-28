@@ -27,6 +27,7 @@ class Acceptance(unittest.TestCase):
         self.reports['loader'] = test_final_loader.sample()
         self.reports['cross-app'] = test_final_apps.sample()
         self.reports["named-stores"] = test_final_stores.sample()
+        self.reports["converted-named-stores"] = test_final_stores.converted()
         self.reports['closed-views'] = dict(made=100, start=3, most=4, end=3, during=13, loaded=10)
         self.reports.update(completed=True, webkit={'version': verify.probes.AQUA_WEBKIT,
                             'mapped_current_version': verify.probes.AQUA_WEBKIT_MAPPED,
@@ -213,6 +214,10 @@ run_final.emit('completed', True)
         with open(os.path.join(verify.HERE, '../unit/wk_bridge.m')) as source:
             cases = source.read().split('static const EHCase kCases[] = {')[1].split('};')[0]
         self.assertEqual(verify.load('bridge-cases.json'), re.findall(r'CASE\((\w+)\)', cases))
+
+    def test_converted_named_stores_are_required(self):
+        del self.reports['converted-named-stores']
+        self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
 
     def test_named_stores_are_required(self):
         self.reports['named-stores']['again']['two']['cookie'] = 'first'

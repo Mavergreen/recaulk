@@ -13,7 +13,7 @@ import variant  # noqa: E402
 TEST = "recaulk:electron/tests/loader/run.py#loader"
 
 
-def change(d, revision=1, cells=False):
+def change(d, revision=1, cells=False, named=False):
     for x in d.values():
         if "content" in x:
             x["content"] = revision
@@ -21,6 +21,11 @@ def change(d, revision=1, cells=False):
         sys.path.insert(0, os.path.join(HERE, "..", "stage2"))
         import fixture_files
         d["classes.json"] = fixture_files.filled(fixture_files.load("required-slugs.json"), d["classes.json"])
+        if named:
+            assert revision == 2
+            for x in d["classes.json"]["classes"]:
+                if x["id"] == "A1-sandboxed":
+                    x["partition"]["allowed"].append("persist")
     else:
         for x in d["classes.json"]["classes"]:      # without a fixture of each kind, no class takes anything
             for side in ("negative", "positive"):
@@ -36,4 +41,4 @@ def change(d, revision=1, cells=False):
 
 if __name__ == "__main__":
     revision = 2 if '--revision-2' in sys.argv[2:] else 1
-    variant.write(variant.validated(lambda d: change(d, revision, '--cells' in sys.argv[2:])), sys.argv[1])
+    variant.write(variant.validated(lambda d: change(d, revision, '--cells' in sys.argv[2:], '--named-stores' in sys.argv[2:])), sys.argv[1])

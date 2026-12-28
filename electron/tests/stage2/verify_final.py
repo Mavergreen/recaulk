@@ -28,6 +28,7 @@ CHECKS = {
     'cap:node-keychain': {'own': True, 'other': False},
     'closed-views': None,
     'named-stores': None,
+    'converted-named-stores': None,
 }
 try:
     STRING = basestring
@@ -95,6 +96,8 @@ def measurement(name, result, apps=None):
         return final_apps.judge(name, result)
     if name in ('loader', 'bad-receipts'):
         return final_loader.judge(result, name == 'bad-receipts')
+    if name == 'converted-named-stores':
+        return final_stores.converted(result)
     if name == 'named-stores':
         return final_stores.judge(result)
     if name == 'closed-views':

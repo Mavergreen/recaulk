@@ -1,5 +1,6 @@
 # platform: Python 3 on the build host
 # spec: electron/tests/stage2/fixtures/{a1,a2,a3}/preferences.js and common/checks.js
+import copy
 import plistlib
 import sys
 from pathlib import Path
@@ -53,3 +54,18 @@ for version in ('28.3.3', '44.12.2'):
             assert values['webviewTag']['value'] == (x['class'] == 'A3-webview-embedder')
             got.add((x['kind'], x['class'], values['partition']['value'], handlers['permission']['value'], handlers['window_open']['value']))
         assert got == expected, (got, expected)
+
+# Only the named-store test runtime admits persistent partitions.
+named = copy.deepcopy(files)
+for cls in named['classes.json']['classes']:
+    if cls['id'] == 'A1-sandboxed':
+        cls['partition']['allowed'].append('persist')
+named_content = p.Content(named)
+where = loader / 'named.app/Contents/Resources/drydock-electron'
+receipt = p.read_receipt((where / 'receipt.json').read_bytes(), (where / 'receipt.json.sha256').read_bytes(), named_content)
+p.check_configurations(receipt, named_content)
+assert receipt['input']['bundle']['identifier'] == 'dev.mavergreen.test.store.named'
+assert receipt['input']['bundle']['executable'] == 'z'
+creations = receipt['configurations']['creations']
+assert len(creations) == 4 and all(x['class'] == 'A1-sandboxed' and x['kind'] == 'browser-window' for x in creations)
+assert {x['values']['partition']['value'] for x in creations} == {'', 'persist:one', 'persist:ONE', 'persist:two'}
