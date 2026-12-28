@@ -247,6 +247,77 @@ run_panes.main(sys.argv[1:])
         self.assertTrue(reports["p8:spi"]["reason"].startswith("not run"))
 
 
+class ReportTest(unittest.TestCase):
+    def test_a_short_write_then_a_full_pipe_retries_only_the_suffix(self):
+        import errno
+        from unittest.mock import patch
+
+        again = OSError(errno.EAGAIN, "full")
+        with patch.object(run_panes.os, "write", side_effect=[2, again, 3]) as write, \
+                patch.object(run_panes.select, "select", return_value=([], [1], [])) as wait:
+            run_panes.write_line("1234")
+        self.assertEqual([args[1] for args, _ in write.call_args_list], [b"1234\n", b"34\n", b"34\n"])
+        self.assertEqual(wait.call_count, 1)
+
+    def test_a_broken_pipe_is_not_retried(self):
+        import errno
+        from unittest.mock import patch
+
+        broken = OSError(errno.EPIPE, "closed")
+        with patch.object(run_panes.os, "write", side_effect=broken) as write, \
+                patch.object(run_panes.select, "select") as wait:
+            with self.assertRaises(OSError) as result:
+                run_panes.write_line("1234")
+        self.assertIs(result.exception, broken)
+        self.assertEqual(write.call_count, 1)
+        wait.assert_not_called()
+
+    def test_a_stalled_log_fails_instead_of_hanging_or_dropping_a_line(self):
+        program = """
+import errno, fcntl, os, sys
+sys.path.insert(0, %r)
+import run_panes
+reader, writer = os.pipe()
+os.dup2(writer, 1)
+fcntl.fcntl(1, fcntl.F_SETFL, fcntl.fcntl(1, fcntl.F_GETFL) | os.O_NONBLOCK)
+try:
+    run_panes.write_line('x' * 1000000, timeout=0.1)
+except OSError as error:
+    if error.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+        raise
+else:
+    raise AssertionError('a stalled report was accepted')
+""" % HERE
+        for python in PYTHONS:
+            with self.subTest(python=python):
+                subprocess.check_call([python, "-B", "-c", program], timeout=5)
+
+    def test_a_full_job_log_pipe_preserves_every_byte(self):
+        program = """
+import fcntl, os, sys
+sys.path.insert(0, %r)
+import run_panes
+fcntl.fcntl(1, fcntl.F_SETFL, fcntl.fcntl(1, fcntl.F_GETFL) | os.O_NONBLOCK)
+run_panes.say('0123456789' * 100000)
+run_panes.say('end')
+""" % HERE
+        for python in PYTHONS:
+            with self.subTest(python=python):
+                with subprocess.Popen([python, "-B", "-c", program], stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE) as child:
+                    try:
+                        time.sleep(0.25)
+                        data, errors = child.communicate(timeout=10)
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                            child.communicate()
+                self.assertEqual(child.returncode, 0, errors)
+                expected = b"panes: " + b"0123456789" * 100000 + b"\npanes: end\n"
+                self.assertEqual(len(data), len(expected))
+                self.assertTrue(data == expected)
+
+
 class ServersTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="test-pane-server.")
