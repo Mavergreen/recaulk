@@ -34,16 +34,34 @@ def for_launch(slug, reference, actual):
                     raise ValueError('inconsistent recorded storage')
                 item[field] = dict.fromkeys(item[field], token)
     else:
-        port = actual['inputs']['port']
         opener = adjusted['claims']['its opener']
-        if (type(port) is not int or port < 1 or port > 65535 or opener['got'] != opener['want']
+        if (opener['got'] != opener['want']
                 or not re.match(r'^http://127[.]0[.]0[.]1:[0-9]+/page[.]html\Z', opener['want'])):
             raise ValueError('invalid opener')
+        if 'its opener' not in actual['claims']:
+            return adjusted  # No port to substitute. Still check the independent claims.
+        port = actual['inputs']['port']
+        if type(port) is not int or port < 1 or port > 65535:
+            raise ValueError('invalid opener port')
         opener['got'] = opener['want'] = 'http://127.0.0.1:%d/page.html' % port
     return adjusted
 
 
-def fixture(reference, actual, difference, negative):
+def popup(actual):
+    # The app reports no child even when window.open throws. Require the host's
+    # successful control and its explicit refusal of the second request, in order.
+    expected = [{'kind': 'configuration-created', 'creation': 'window-open', 'class': 'A1-sandboxed'},
+                {'kind': 'configuration-refused', 'creation': 'window-open', 'reason': 'no-class',
+                 'preferences': ['webviewTag'], 'attribute': None}]
+    events = actual.get('popup_events')
+    if (isinstance(events, list) and len(events) == 2 and events[0] == expected[0]
+            and isinstance(events[1], dict) and events[1].get('kind') == 'configuration-created'
+            and events[1].get('creation') == 'window-open'):
+        return 'FAIL'
+    return 'PASS' if events == expected else 'INCOMPLETE'
+
+
+def fixture(reference, actual, difference, negative, slug):
     controls = reference['controls']
     if negative and not controls:
         return 'INCOMPLETE'
@@ -53,15 +71,27 @@ def fixture(reference, actual, difference, negative):
         if not same(control['got'], control['want']) or not same(actual['controls'][key]['got'], control['want']):
             return 'INCOMPLETE'
     claims = reference['claims']
-    if not claims or set(claims) != set(actual['claims']):
+    observed = actual.get('claims')
+    if not claims:
         return 'INCOMPLETE'
     differs = {k: c['got'] for k, c in claims.items() if not matches(c, c['got'])}
     if not same(differs, difference):
         return 'INCOMPLETE'
+    # Once the reference and controls are valid, a wrong observation
+    # remains a failure even if a different answer is missing.
+    host = popup(actual) if slug == 'browser-window-popup-asks-webviewtag' else 'PASS'
+    if host == 'FAIL':
+        return 'FAIL'
+    if not isinstance(observed, dict):
+        return 'INCOMPLETE'
+    complete = host == 'PASS' and set(claims) == set(observed)
     for key, claim in claims.items():
-        if not matches(claim, actual['claims'][key]['got']):
+        item = observed.get(key)
+        if not isinstance(item, dict) or 'got' not in item:
+            complete = False
+        elif not matches(claim, item['got']):
             return 'FAIL'
-    return 'PASS'
+    return 'PASS' if complete else 'INCOMPLETE'
 
 
 def judge(cell, genuine, answers, known):
@@ -81,24 +111,11 @@ def judge(cell, genuine, answers, known):
             slug = cell['kind'] + '-' + about
             try:
                 reference = for_launch(slug, source[slug], answers[slug])
-                result = fixture(reference, answers[slug], differences.get(about, {}), sign == 'negative')
+                result = fixture(reference, answers[slug], differences.get(about, {}), sign == 'negative', slug)
             except (KeyError, TypeError, ValueError, AttributeError):
                 result = 'INCOMPLETE'
             if result == 'FAIL':
                 return 'FAIL ' + slug
-            if result == 'PASS' and slug == 'browser-window-popup-asks-webviewtag':
-                # The app reports no child even when window.open throws. Require the host's
-                # successful control and its explicit refusal of the second request, in order.
-                expected = [{'kind': 'configuration-created', 'creation': 'window-open', 'class': 'A1-sandboxed'},
-                            {'kind': 'configuration-refused', 'creation': 'window-open', 'reason': 'no-class',
-                             'preferences': ['webviewTag'], 'attribute': None}]
-                events = answers[slug].get('popup_events')
-                if (isinstance(events, list) and len(events) == 2 and events[0] == expected[0]
-                        and isinstance(events[1], dict) and events[1].get('kind') == 'configuration-created'
-                        and events[1].get('creation') == 'window-open'):
-                    return 'FAIL ' + slug
-                if events != expected:
-                    result = 'INCOMPLETE'
             if result != 'PASS':
                 missing.append(slug)
     return 'INCOMPLETE ' + ', '.join(missing) if missing else 'PASS'

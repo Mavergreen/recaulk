@@ -147,6 +147,15 @@ run_final.emit('completed', True)
         self.assertTrue(verify.unique_stores(cells, {'44': stores}))
         self.assertFalse(verify.unique_stores(cells, {'44': stores, '28': stores}))
 
+    def test_wrong_and_missing_claim_in_one_report(self):
+        slug = 'browser-window-permission'
+        reference = self.data[2]['44.12.2']['fixtures']['A1'][slug]
+        reference['claims']['second'] = dict(want=True, got=True)
+        observed = self.reports['fixtures']['44.12.2']['A1'][slug]
+        self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
+        observed['claims']['answer']['got'] = False
+        self.assertEqual(self.verdict(), 'stage2-final: FAIL')
+
     def test_conflicting_fields_are_incomplete(self):
         import run_final
         conflict = '{"end":4,"end":3,"made":100,"start":3,"most":4,"during":13,"loaded":10}'

@@ -1,7 +1,6 @@
 # platform: Python 2.7 in the disposable guest, Python 3 on the runner
 # spec: run_fixtures.py launches. Only the verifier reads the genuine answers.
 from __future__ import print_function
-import json
 import os
 import re
 import shutil
@@ -13,13 +12,14 @@ import time
 import uuid
 
 import final_loader as loader
+from verify_final import decode
 
 
 def answer(code, lines, version, slug, step):
     found = [line for line in lines if line.startswith('{"fixture"')]
     if code or len(found) != 1:
         raise ValueError('exit %d, %d answers' % (code, len(found)))
-    row = json.loads(found[0])
+    row = decode(found[0])
     if (row.get('fixture') != slug or type(row.get('step')) is not int or row['step'] != step
             or row.get('electron') != version or row.get('error', True) is not None
             or not all(isinstance(row.get(key), dict) for key in ('claims', 'controls', 'notes'))):
@@ -64,16 +64,25 @@ def one(start, version, cell, slug, launches, end, clock):
             if slug in ('window-open-bridge', 'window-open-page'):
                 # checks.js uses serve() here, ignoring the requested port. Take only
                 # the server's bound port from page(site), never from the page's reply.
-                site = row['claims']['its opener']['want']
-                match = re.match(r'^http://127[.]0[.]0[.]1:([1-9][0-9]{0,4})/page[.]html\Z', site)
-                if not match or int(match.group(1)) > 65535:
-                    raise ValueError('invalid fixture server origin')
-                inputs['port'] = int(match.group(1))
+                if 'its opener' not in row['claims']:
+                    del inputs['port']
+                else:
+                    site = row['claims']['its opener']['want']
+                    match = re.match(r'^http://127[.]0[.]0[.]1:([1-9][0-9]{0,4})/page[.]html\Z', site)
+                    if not match or int(match.group(1)) > 65535:
+                        raise ValueError('invalid fixture server origin')
+                    inputs['port'] = int(match.group(1))
             for group in ('claims', 'controls'):
                 for name, item in row[group].items():
-                    if name in result[group] or not isinstance(item, dict) or 'got' not in item:
-                        raise ValueError('duplicate or missing observation: ' + name)
-                    result[group][name] = {'got': item['got']}
+                    if name in result[group]:
+                        raise ValueError('duplicate observation: ' + name)
+                    if isinstance(item, dict) and 'got' in item:
+                        result[group][name] = {'got': item['got']}
+                    elif group == 'claims':
+                        # Missing differs from JSON null. Keep the other observations.
+                        result[group][name] = {}
+                    else:
+                        raise ValueError('missing control: ' + name)
         return result
     finally:
         shutil.rmtree(home)
@@ -132,7 +141,7 @@ def start(home, version, cell, slug, step, inputs, limit):
         lines = output.read().decode('utf-8').splitlines()
     if stores and 'guest identified stores' not in loader.lines(calls):
         raise ValueError('missing guest store control')
-    events = [json.loads(line)['event'] for line in loader.lines(log)]
+    events = [decode(line)['event'] for line in loader.lines(log)]
     if [event['kind'] for event in events].count('launched') != 1 or not configured(events, cell):
         raise ValueError('missing launch or configuration for ' + cell['class'])
     return code, lines, events

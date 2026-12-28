@@ -25,7 +25,7 @@ class Fixtures(unittest.TestCase):
         row = dict(fixture=slug, step=step, electron=version, claims={}, controls={}, notes={}, error=None)
         row['controls' if step == 1 else 'claims']['value'] = dict(got=step, want='ignore')
         self.change(row)
-        return 0, ['noise', '{"fixture":' + json.dumps(slug) + ',' + json.dumps(row)[1:]], self.events
+        return 0, ['noise', '{"fixture":' + json.dumps(row.pop('fixture')) + ',' + json.dumps(row)[1:]], self.events
 
     def run_one(self):
         return driver.one(self.start, self.version, self.cell, self.slug, 2, 100, lambda: 1)
@@ -49,6 +49,13 @@ class Fixtures(unittest.TestCase):
             self.change = relocate
             self.assertRaises(ValueError, self.run_one)
 
+    def test_missing_claim_value_preserves_its_sibling(self):
+        def omit_one(row):
+            if row['step'] == 2:
+                row['claims']['second'] = {'want': 'absent'}
+        self.change = omit_one
+        self.assertEqual(self.run_one()['claims'], {'value': {'got': 2}, 'second': {}})
+
     def test_empty_relaunch(self):
         def omit_read(row):
             if row['step'] == 2:
@@ -63,6 +70,12 @@ class Fixtures(unittest.TestCase):
                               count, 100, lambda: 1)
             self.assertFalse(self.calls)
 
+    def test_ambiguous_answers_are_incomplete(self):
+        prefix = '{"fixture":"slug","step":1,"electron":"44.12.2","error":null,"notes":{},"controls":{},'
+        for item in ('"got":false,"got":true', '"got":NaN', '"got":1e900'):
+            row = prefix + '"claims":{"one":{' + item + '}}}'
+            self.assertRaises(ValueError, driver.answer, 0, [row], self.version, 'slug', 1)
+
     def test_bad_answers(self):
         for field, value in [('step', True), ('fixture', 'other'), ('electron', '28.3.3'),
                              ('error', 'failed'), ('controls', {'value': {'got': 1}}), ('notes', None)]:
@@ -70,6 +83,14 @@ class Fixtures(unittest.TestCase):
             self.assertRaises(ValueError, self.run_one)
         for code, lines in [(0, []), (124, ['{}']), (0, ['{"fixture":1}'] * 2)]:
             self.assertRaises(ValueError, driver.answer, code, lines, self.version, self.slug, 1)
+
+    def test_missing_opener_leaves_the_child_observation(self):
+        def missing(row):
+            row['claims']['the child'] = dict(got='closed')
+        self.change = missing
+        data = driver.one(self.start, self.version, self.table['cells'][1], 'window-open-bridge', 1, 100, lambda: 1)
+        self.assertNotIn('port', data['inputs'])
+        self.assertEqual(data['claims']['the child'], {'got': 'closed'})
 
     def test_popup_origin_is_the_fixture_servers_port(self):
         def change(row):

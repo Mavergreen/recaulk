@@ -53,6 +53,26 @@ class Cells(unittest.TestCase):
         self.permission['controls'] = {}
         self.assertEqual(self.verdict(), 'INCOMPLETE')
 
+    def test_missing_sibling_cannot_hide_a_wrong_answer(self):
+        reference = self.source['browser-window-permission']['claims']
+        reference['second'] = dict(want=True, got=True)
+        for key in ('answer', 'second'):
+            self.permission['claims'] = {key: dict(got=True)}
+            self.assertEqual(self.verdict(), 'INCOMPLETE')
+            self.permission['claims'][key]['got'] = False
+            self.assertEqual(self.verdict(), 'FAIL')
+            other = 'answer' if key == 'second' else 'second'
+            self.permission['claims'][other] = {}
+            self.assertEqual(self.verdict(), 'FAIL')
+        self.permission['controls']['running']['got'] = 0
+        self.assertEqual(self.verdict(), 'INCOMPLETE')
+
+    def test_unexpected_claim_cannot_make_a_pass(self):
+        self.permission['claims']['other'] = dict(got=True)
+        self.assertEqual(self.verdict(), 'INCOMPLETE')
+        self.permission['claims']['answer']['got'] = False
+        self.assertEqual(self.verdict(), 'FAIL')
+
     def test_cannot_change_the_expected_answer(self):
         self.permission['claims']['answer'] = {'got': False, 'want': False}
         self.assertEqual(self.verdict(), 'FAIL')
@@ -99,6 +119,12 @@ class RecordedInputs(unittest.TestCase):
                         self.assertTrue(final_cells.judge(cell, a, answers, known).startswith('INCOMPLETE'))
                     answer['popup_events'] = [events[0], events[0]]
                     self.assertEqual(final_cells.judge(cell, a, answers, known), 'FAIL ' + slug)
+                    saved = answer.pop('claims')
+                    answer['claims'] = {}
+                    self.assertEqual(final_cells.judge(cell, a, answers, known), 'FAIL ' + slug)
+                    answer['popup_events'] = events
+                    self.assertTrue(final_cells.judge(cell, a, answers, known).startswith('INCOMPLETE'))
+                    answer['claims'] = saved
                     del answer['popup_events']
                     answer['claims']['a popup that asks for webviewTag']['got'] = 'opened'
                     self.assertEqual(final_cells.judge(cell, a, answers, known), 'FAIL ' + slug)
@@ -107,6 +133,13 @@ class RecordedInputs(unittest.TestCase):
                 if 'inputs' not in answer or not slug.startswith(cell['kind'] + '-'):
                     continue
                 original = copy.deepcopy(answer)
+                if slug in ('window-open-bridge', 'window-open-page'):
+                    del answer['claims']['its opener']
+                    del answer['inputs']['port']
+                    self.assertTrue(final_cells.judge(cell, a, answers, known).startswith('INCOMPLETE'))
+                    answer['claims']['the child']['got'] = 'closed'
+                    self.assertEqual(final_cells.judge(cell, a, answers, known), 'FAIL ' + slug)
+                    answer = answers[slug] = copy.deepcopy(original)
                 claim = answer['claims']
                 if 'token' in answer['inputs']:
                     claim['after a relaunch']['got']['cookie'] = 'another app'
