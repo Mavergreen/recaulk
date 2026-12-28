@@ -32,7 +32,7 @@ eval "$env"
 S="$ROOT/electron/tests/probes"
 rm -rf "$OUT/probes"
 mkdir -p "$OUT/probes"
-cp "$S/server.py" "$S/run-probes.sh" "$S/verify.py" "$S/selection.py" "$S/judge.py" "$S/guest-run.sh" \
+cp "$S/guest_log.py" "$S/server.py" "$S/run-probes.sh" "$S/verify.py" "$S/selection.py" "$S/judge.py" "$S/guest-run.sh" \
   "$S/guest-lanes.sh" "$S/guest-prepare.sh" "$S/guest_dialogs.py" "$S/guest.pf" "$S/suites" \
   "$S/fresh_user.py" "$S/guest-fresh-user.sh" "$S/runner-fresh-user.sh" "$OUT/probes/"
 cp "$ROOT/components/aquawebkit/version" "$OUT/probes/aquawebkit-version"

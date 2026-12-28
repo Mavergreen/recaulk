@@ -20,10 +20,8 @@ try:
     from http.client import HTTPConnection, HTTPException
 except ImportError:
     from httplib import HTTPConnection, HTTPException
-import errno
 import json
 import os
-import select
 import shutil
 import signal
 import subprocess
@@ -35,6 +33,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
 import verify_panes  # noqa: E402
+from guest_log import write_line  # noqa: E402
 
 # The mode, the variant and the seconds it may take. What could end the plan comes first, as a converted app would run it;
 # then WebKit's other way of drawing, then the SPI that turns on every SDK-gated behaviour. The last
@@ -55,37 +54,6 @@ RUNS = [
 OVERRUN = 3  # seconds past its limit at which a probe that did not end itself is killed
 AFTER = 11   # seconds run_one and say_crashes may wait once a probe has ended
 BEFORE = 45  # seconds the certificate and the two servers may take
-
-
-def write_line(text, timeout=5):
-    # Run 52322622488 lost part of P2b on EAGAIN. A buffered print can already
-    # have sent a prefix when it raises, so account for each raw write here.
-    data = (verify_panes.ascii_only(text) + "\n").encode("ascii")
-    fd = sys.stdout.fileno()
-    clock = getattr(time, "monotonic", time.time)
-    end = clock() + timeout
-    offset = 0
-    while offset < len(data):
-        try:
-            count = os.write(fd, data[offset:offset + 16384])
-        except OSError as error:
-            if error.errno not in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
-                raise
-            left = end - clock()
-            if left <= 0:
-                raise
-            try:
-                ready = select.select([], [fd], [], left)[1]
-            except select.error as wait_error:
-                if wait_error.args[0] != errno.EINTR:
-                    raise
-                continue
-            if not ready:
-                raise
-            continue
-        if not count:
-            raise IOError("pane log stopped accepting output")
-        offset += count
 
 
 def say(text):

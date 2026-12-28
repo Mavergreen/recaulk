@@ -99,7 +99,7 @@ class Case(unittest.TestCase):
         # as build/build-electron-probes.sh lays it out
         self.probes = os.path.join(self.dir, "probes")
         os.makedirs(os.path.join(self.probes, "panes"))
-        for name in ("selection.py", "judge.py", "guest-lanes.sh", "guest-prepare.sh", "verify.py", "fresh_user.py"):
+        for name in ("selection.py", "judge.py", "guest_log.py", "guest-lanes.sh", "guest-prepare.sh", "verify.py", "fresh_user.py"):
             if os.path.exists(os.path.join(HERE, name)):
                 shutil.copy(os.path.join(HERE, name), self.probes)
         for name in ("verify_panes.py", "run_panes.py"):

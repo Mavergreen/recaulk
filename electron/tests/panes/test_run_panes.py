@@ -18,6 +18,7 @@ PAGES = os.path.join(HERE, "pages")
 sys.path.insert(0, HERE)
 import run_panes  # noqa: E402
 import verify_panes  # noqa: E402
+import guest_log  # noqa: E402
 
 PYTHONS = [sys.executable] + [p for p in ("/usr/bin/python2.7",) if os.path.exists(p)]
 NODE = shutil.which("node")
@@ -253,8 +254,8 @@ class ReportTest(unittest.TestCase):
         from unittest.mock import patch
 
         again = OSError(errno.EAGAIN, "full")
-        with patch.object(run_panes.os, "write", side_effect=[2, again, 3]) as write, \
-                patch.object(run_panes.select, "select", return_value=([], [1], [])) as wait:
+        with patch.object(guest_log.os, "write", side_effect=[2, again, 3]) as write, \
+                patch.object(guest_log.select, "select", return_value=([], [1], [])) as wait:
             run_panes.write_line("1234")
         self.assertEqual([args[1] for args, _ in write.call_args_list], [b"1234\n", b"34\n", b"34\n"])
         self.assertEqual(wait.call_count, 1)
@@ -264,8 +265,8 @@ class ReportTest(unittest.TestCase):
         from unittest.mock import patch
 
         broken = OSError(errno.EPIPE, "closed")
-        with patch.object(run_panes.os, "write", side_effect=broken) as write, \
-                patch.object(run_panes.select, "select") as wait:
+        with patch.object(guest_log.os, "write", side_effect=broken) as write, \
+                patch.object(guest_log.select, "select") as wait:
             with self.assertRaises(OSError) as result:
                 run_panes.write_line("1234")
         self.assertIs(result.exception, broken)

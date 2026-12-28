@@ -13,6 +13,7 @@ import shutil
 
 import verify_final as verify
 import final_fixtures
+from guest_log import write_line
 
 ROOT = os.path.dirname(verify.HERE)
 LIMITS = {'download_race': 265, 'window_race': 685, 'main_process': 125,
@@ -49,7 +50,7 @@ def unit(name):
                              env=dict(os.environ, RECAULK_DISPOSABLE_GUEST='1'))
     lines = child.communicate()[0].decode('utf-8', 'replace').splitlines()
     for line in lines:
-        print(line.encode('ascii', 'backslashreplace').decode('ascii'))
+        write_line(line)
     if name == 'wk_bridge':
         for name, value in bridge_reports(lines):
             emit(name, value)
@@ -74,8 +75,7 @@ def bridge_reports(lines):
 
 def emit(name, value):
     for line in verify.report(name, value):
-        print(line)
-    sys.stdout.flush()
+        write_line(line)
 
 
 def storage_launches(folder, start):

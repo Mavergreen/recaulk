@@ -73,6 +73,24 @@ class Acceptance(unittest.TestCase):
             self.assertIn('pasted_files_are_noted: PASS', rows)
             self.assertEqual(rows[-1], 'stage2-final: FAIL')
 
+    def test_report_under_backpressure(self):
+        import subprocess
+        import time
+        code = """
+import fcntl, os, run_final
+flags = fcntl.fcntl(1, fcntl.F_GETFL)
+fcntl.fcntl(1, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+run_final.emit('units', {'host': ['x' * 1000000]})
+run_final.emit('completed', True)
+"""
+        child = subprocess.Popen([sys.executable, '-B', '-c', code], cwd=verify.HERE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        time.sleep(0.2)
+        out, err = child.communicate()
+        self.assertEqual(child.returncode, 0, err)
+        expected = verify.report('units', {'host': ['x' * 1000000]}) + verify.report('completed', True)
+        self.assertEqual(out.decode('ascii').splitlines(), expected)
+
     def test_summary_cannot_hide_a_missing_page_case(self):
         del self.reports['units']['wk_bridge'][0]
         self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
