@@ -407,6 +407,36 @@ class VerdictTest(unittest.TestCase):
                                               readyState="complete", entries=0, src=target + "/p0/frame.html?leg=" + leg)
         return candidate, reference
 
+    def test_mixed_content_fixture_checks_script_and_image_separately_from_p0(self):
+        import mixed_content
+        for leg in ("served", "simulated"):
+            for part in ("script", "image"):
+                for source in ("page", "server"):
+                    candidate, reference = self.blank_frames()
+                    reports = [reference, candidate]
+                    self.assertEqual(mixed_content.judge(reports), "PASS")
+                    for gap in (reports[:1], reports[1:], reports + [candidate], reports + [reference]):
+                        self.assertEqual(mixed_content.judge(gap), "INCOMPLETE")
+                    hit = dict(origin="http", path="/p0/%s?leg=%s" % (vp.P0_FILES[part], leg))
+                    if source == "page":
+                        candidate["checks"][leg]["ran"][part] = True
+                    else:
+                        candidate["hits"].append(hit)
+                    self.assertEqual(mixed_content.judge(reports), "FAIL")
+                    if part == "image":
+                        self.assertKind("PASS", candidate, reports=[reference])
+                    candidate, reference = self.blank_frames()
+                    if source == "page":
+                        reference["checks"][leg]["ran"][part] = False
+                    else:
+                        reference["hits"].remove(hit)
+                    self.assertEqual(mixed_content.judge([candidate, reference]), "INCOMPLETE")
+        candidate, reference = self.blank_frames()
+        for report in (candidate, reference):
+            report["requestLogComplete"] = False
+            self.assertEqual(mixed_content.judge([candidate, reference]), "INCOMPLETE")
+            report["requestLogComplete"] = True
+
     def test_completed_blank_frame_does_not_invent_a_callback(self):
         candidate, reference = self.blank_frames()
         for variant in ("plist", "spi"):
