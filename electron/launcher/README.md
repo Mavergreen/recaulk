@@ -45,10 +45,32 @@ Mac whose installed Recaulk is older; the remedy is the dialog's, to install the
 launcher changes nothing: no descriptor, signal, variable or directory. A process started with stdin, stdout or
 stderr closed reaches the runtime that way.
 
-The program sets no stack size, so the main thread has the system's default. It is linked for 10.9 with the 10.9 SDK,
-which is what the system's frameworks read as the app's own. On 10.9.5 CoreFoundation's
-`_CFExecutableLinkedOnOrAfter` gives an app started this way the same answers as a program that links AppKit itself
-(measured 2026-12-25).
+The program sets no stack size, so the main thread has the system's default.
+
+### What it states: minimum 10.9, SDK 10.11
+
+`LC_VERSION_MIN_MACOSX` says that it runs from 10.9 on and was linked with the 10.11 SDK. Frameworks read that field of
+the main program, and here that is the launcher, whatever the runtime and its libraries state. The SDK that builds it is
+the pinned 10.9 one, like all of Recaulk's.
+
+- **Why 10.11:** Aqua WebKit keeps its old behaviour for a program that states an older SDK. With 10.9, an https page's
+  WebSocket, script and frame reached an http server on this Mac although `allowRunningInsecureContent` was false; with
+  10.11 they didn't (measured with 9625.2.8.11.9.3, 2026-12-26). An http image still reaches the server with 10.11, so
+  mixed content isn't closed altogether. The engine for WKWebView refuses every view in a program that states less than
+  10.11.
+- **Why not a later one:** each later SDK changes more of WebKit's behaviour that nobody has measured here. From 10.9 to
+  10.11 three of its 114 behaviours change (asked of 9625.2.8.11.9.3's JavaScriptCore): mixed content, picture in
+  picture, and, from 10.10 on, `SupportsInitConstructors`. By its name and its one caller, the last decides whether an
+  `init` method in a `JSExport` protocol becomes a JavaScript constructor. Recaulk uses no `JSExport`; an app's native
+  module that does gets the newer behaviour.
+- **The system's own frameworks:** on 10.9.5 CoreFoundation's `_CFExecutableLinkedOnOrAfter` gives the same answers to a
+  program that states 10.8, 10.9, 10.11 or 15.0, and whether it links AppKit or opens it as the runtime does (measured
+  2026-12-27). What in them asks dyld for the field compares it with 10.9 or less, so 10.11 answers as 10.9 does:
+  CoreFoundation, Foundation, AVFoundation, libsystem_c, libxml2 and dyld itself (their code, read 2026-12-27).
+  LaunchServices compares nothing that we saw, but keeps the number in its database; who reads it there wasn't traced.
+- `tests/electron-launcher.sh` fails on any other minimum or SDK. The family's compat guard asks for the pinned SDK, so
+  `INGREDIENTS.md` declares the difference, for a file named `electron-launcher` alone. The interface artifact must
+  carry it under that name.
 
 ## Refusing
 
