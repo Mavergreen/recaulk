@@ -549,6 +549,31 @@ Both `class_getInstanceMethod` and
 `protocol_getMethodDescription(protocol, selector, YES, YES)` found
 `progress`. No exceptions were added.
 
+### Diagnostic analyzer and overlay trial
+
+On 2026-12-28, repeating the strict command above with the experimental
+analyzer (SHA-256 from `shasum -a 256`,
+`43a919115c58c2738ce208ec441877a842a7a31372626ba0125cf1fbdb0d266b`)
+and a trial .4 overlay bound all 19 Objective-C units. The analyzer
+classified the atomic accessor import. The trial overlay supplied the
+missing NSProgressReporting declarations. Comparing the two reports for
+the same atomic core at `fd9e9e0` by site showed that only the three
+`WKDownload.progress` verdicts changed, all to supported.
+
+Each diagnostic below used the preprocessed build and receipt commands
+above. Each returned exit 1 with zero analysis errors.
+
+| Core source | Supported on 10.9 | Unresolved | Private |
+| --- | ---: | ---: | ---: |
+| `fd9e9e0` | 6,020 | 715 | 4 |
+| `75033fc` with explicit loop bodies | 6,052 | 683 | 4 |
+| `75033fc` with the runtime changes in `2da60db` | 6,080 | 651 | 4 |
+
+The last build has four fewer sites and different machine code. Grouping
+by function, selector and verdict showed no new unresolved or private
+calls. Three `_close` calls and one `paste:` remain private. These trials
+leave the pinned tools, atomic property and acceptance rules unchanged.
+
 ### Launcher and receipt checks
 
 Selecting `stage2-final` adds a converted-shape app. Its executable is a
