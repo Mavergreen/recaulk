@@ -194,6 +194,39 @@ in future classes only where delivery is verified. F2 measured the post to
 the host. The full converted app must still demonstrate delivery to its
 handler. The missing beforeunload case carries no delivery guarantee.
 
+## Local bridge measurements on 2026-12-28
+
+On Aqua WebKit 9625.2.8.11.9.3, running
+`sh electron/tests/unit/run-unit.sh BINDIR wk_bridge` with guest flags
+unset reported 50 PASS and four NOTRUN. Three require a disposable guest
+(page process termination, paste and closed views). The fourth was a
+partial result for file fetch. Run C requires every case to pass.
+
+The 8 MiB round trips preserved the byte array. The test printed
+`true,true,1728,1182` for equality and elapsed milliseconds via
+`sendSync` and `invoke` respectively. These are single samples through
+the bridge test host. Both `pagehide` and `beforeunload` sent once,
+threw for lack of a synchronous answer and produced one observation each.
+
+To compare file reads with the recorded Electron run above, run
+
+```sh
+python3 - <<'PY'
+import glob, json
+for path in sorted(glob.glob("electron/tests/stage2/expected/[24]*json")):
+    with open(path) as source:
+        row = json.load(source)["questions"]["fetch-file"]["notes"]["from a file: page"]
+    print(path, row["json"], row["XMLHttpRequest"])
+PY
+```
+
+Electron 28.3.3 and 44.12.2 returned status 200 for the JSON file
+and read the text file by XHR. With file privileges disabled, 44.12.2
+rejected both reads. The local bridge printed `TypeError: Load failed`
+for fetch and `refused` for XHR. This limits apps that rely on the
+default file privileges. No change to file access or acceptance follows
+from this measurement.
+
 ## Acceptance
 
 Run C is UNVERIFIED. The local engine tests use memory only. P1 measured
