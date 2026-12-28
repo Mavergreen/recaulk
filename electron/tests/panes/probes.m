@@ -137,7 +137,7 @@ static void rate(void) {
 @end
 
 static void p0(void) {
-    if (![httpOrigin length]) paneFinish(@"incomplete", @"this machine has no address but loopback, whose http WebKit trusts");
+    if (![httpOrigin length]) paneFinish(@"incomplete", @"p0.recaulk.test did not resolve exclusively to 127.0.0.1");
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 400, 300) styleMask:NSTitledWindowMask
                                                      backing:NSBackingStoreBuffered defer:NO];
     [window makeKeyAndOrderFront:nil];

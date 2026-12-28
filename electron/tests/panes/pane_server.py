@@ -1,18 +1,15 @@
 # platform: host-agnostic -- Python 2.7: 10.9's /usr/bin/python runs this in the guest; python3 runs it in the tests
-# spec: run_panes.py -- the pages over http on loopback, over http on an address of this machine that is not loopback, and,
-#       given a certificate, over TLS on that address
-"""usage: pane_server.py PAGES STATE [--address ADDRESS] [--certificate PEM]
+# spec: run_panes.py -- all listeners bind to IPv4 loopback. P0 measures the secure context of the named origin.
+"""usage: pane_server.py PAGES STATE [--address 127.0.0.1] [--certificate PEM]
 
-Writes STATE/origins, a JSON object with "loop", "http" and "https" (null where there is none), once all listen; appends one
-JSON object a request to STATE/hits; serves until killed. ADDRESS replaces the address found. P0 needs one that is not
-loopback, because WebKit lets a secure page load http from loopback (SecurityOrigin.cpp:90-105 at 9625.2.8.11.9.3).
+Writes STATE/origins once listening, and logs requests in STATE/hits. The numeric
+address option lets stand-in tests run without the disposable guest's alias.
 """
 import json
 import os
 import posixpath
 import socket
 import ssl
-import subprocess
 import sys
 import threading
 
@@ -27,27 +24,24 @@ except ImportError:
     from urllib.parse import unquote
 
 
-def own_address():
-    """This machine's address on a network, or None. Traffic to it stays on lo0, which the guest's filter skips."""
-    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        probe.connect(("192.0.2.1", 9))  # sends nothing: it only chooses a route
-        found = probe.getsockname()[0]
-    except (OSError, socket.error):
-        found = "127.0.0.1"
-    finally:
-        probe.close()
-    if not found.startswith("127."):
-        return found
-    try:
-        listing = subprocess.Popen(["/sbin/ifconfig"], stdout=subprocess.PIPE).communicate()[0].decode("utf-8", "replace")
-    except OSError:
-        return None
-    for line in listing.splitlines():
-        words = line.split()
-        if len(words) > 1 and words[0] == "inet" and not words[1].startswith("127."):
-            return words[1]
-    return None
+def control_name(lookup=socket.getaddrinfo, timeout=3):
+    # Only P0 needs this name. Never spend the server startup budget on DNS.
+    name = "p0.recaulk.test"
+    result = []
+
+    def resolve():
+        try:
+            addresses = set(entry[4][0] for entry in lookup(name, 80))
+        except socket.error:
+            return
+        if addresses == {"127.0.0.1"}:
+            result.append(name)
+
+    worker = threading.Thread(target=resolve)
+    worker.daemon = True
+    worker.start()
+    worker.join(timeout)
+    return result[0] if result else None
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -113,11 +107,13 @@ LOCK = threading.Lock()
 def main(arguments):
     pages, state = arguments[:2]
     options = dict(zip(arguments[2::2], arguments[3::2]))
-    address = options.get("--address") or own_address()
+    address = "127.0.0.1"
+    name = address if options.get("--address") == address else control_name()
     certificate = options.get("--certificate")
     origins = {"loop": serve(pages, state, "loop", "127.0.0.1"), "http": None, "https": None}
-    if address:
-        origins["http"] = serve(pages, state, "http", address)
+    if name:
+        local = serve(pages, state, "http", address)
+        origins["http"] = local.replace(address, name, 1)
         if certificate:
             try:
                 origins["https"] = serve(pages, state, "https", address, certificate)

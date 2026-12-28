@@ -183,6 +183,12 @@ def p0(secure=(), control=ALL, legs=("served", "simulated"), hits=(), variant="p
     for leg in ("served", "simulated"):
         made[leg] = {"loaded": True, "address": "https: true", "ran": ran(secure)} if leg in legs else \
             {"loaded": False, "address": None, "ran": None, "challenged": False, "error": "NSURLErrorDomain -1004: refused"}
+    for leg, row in made.items():
+        if row["loaded"]:
+            row["ran"].update(target="http://p0.recaulk.test:4321", settled=6)
+    made["control"]["ran"]["origin"] = made["control"]["ran"]["target"]
+    for leg in legs:
+        made[leg]["ran"]["origin"] = "https://127.0.0.1:5678" if leg == "served" else "https://pane-probe.invalid"
     made.update(checks)
     return dict(report("p0", made, hits=[{"origin": "http", "path": path} for path in hits]), variant=variant)
 
@@ -255,6 +261,51 @@ class VerdictTest(unittest.TestCase):
             self.assertKind("INCONCLUSIVE", p0(control=[p for p in ALL if p != part]), "%s did not load" % part)
         self.assertKind("PASS", p0(hits=["/p0/script.js?leg=control"]))
         self.assertKind("PASS", p0(secure=("image", "loopback")), "which no limit covers: image, loopback")
+
+    def test_p0_requires_an_insecure_http_control(self):
+        for address in ("http: true", "about: false", None):
+            for variant in ("plain", "plist"):
+                bad = p0(secure=ALL, variant=variant)
+                bad["checks"]["control"]["address"] = address
+                self.assertKind("INCONCLUSIVE", bad)
+                if variant == "plain":
+                    self.assertKind("INCONCLUSIVE", p0(), reports=[bad])
+        for field, value in (("loaded", False), ("loaded", 1)):
+            bad = p0()
+            bad["checks"]["control"][field] = value
+            self.assertKind("INCONCLUSIVE", bad)
+        only_hit = p0(hits=["/p0/script.js?leg=control"])
+        only_hit["checks"]["control"]["ran"]["script"] = False
+        self.assertKind("INCONCLUSIVE", only_hit)
+
+    def test_p0_needs_report_and_secure_origins(self):
+        self.assertKind("INCONCLUSIVE", dict(p0(), checks={}))
+        self.assertKind("INCONCLUSIVE", dict(p0(), checks=None))
+        for leg in ("served", "simulated"):
+            for origin in (None, "http://127.0.0.1:5678", "https://elsewhere.test", "https://127.0.0.1:5679"):
+                for plain in (False, True):
+                    reference, candidate = p0(secure=ALL, variant="plain"), p0()
+                    (reference if plain else candidate)["checks"][leg]["ran"]["origin"] = origin
+                    self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+
+    def test_p0_rejects_incomparable_origins_and_unfinished_pages(self):
+        for leg in ("served", "simulated"):
+            for plain in (False, True):
+                for bad in ("target", "address", "settled"):
+                    candidate, reference = p0(), p0(secure=ALL, variant="plain")
+                    row = (reference if plain else candidate)["checks"][leg]
+                    if bad == "address":
+                        row["address"] = "https: false"
+                    elif bad == "settled":
+                        row["ran"]["settled"] = 0
+                    else:
+                        row["ran"]["target"] = "http://127.0.0.1:4321"
+                    self.assertKind("INCONCLUSIVE", candidate, reports=[reference])
+        for bad in ("http://127.0.0.1:4321", "http://other.test:4321", "http://p0.recaulk.test:4322"):
+            candidate = p0()
+            candidate["checks"]["control"]["ran"]["origin"] = bad
+            self.assertKind("INCONCLUSIVE", candidate)
+        self.assertKind("INCONCLUSIVE", p0(), reports=[dict(p0(secure=ALL, variant="plain"), status="incomplete")])
 
     def test_p0_passes_only_where_plain_loaded_the_same_parts(self):
         # the review's false pass: a secure page in which nothing loaded at all

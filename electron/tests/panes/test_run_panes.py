@@ -269,6 +269,31 @@ class ServersTest(unittest.TestCase):
         with urlopen(url, timeout=10, context=context) as reply:
             return reply.headers, reply.read()
 
+    def test_unavailable_name_leaves_other_panes_running(self):
+        import pane_server
+        import threading
+        release = threading.Event()
+        def delayed(host, port):
+            release.wait(3)
+            return [(None, None, None, "", ("127.0.0.1", port))]
+        try:
+            self.assertIsNone(pane_server.control_name(delayed, timeout=0.01))
+        finally:
+            release.set()
+
+    def test_loopback_name(self):
+        import pane_server
+        def lookup(host, port):
+            self.assertEqual(host, "p0.recaulk.test")
+            return [(None, None, None, "", (ip, port)) for ip in answers]
+        for answers in ([], ["10.0.2.15"], ["127.0.0.1", "::1"]):
+            self.assertIsNone(pane_server.control_name(lookup))
+        answers = ["127.0.0.1"] * 2
+        self.assertEqual(pane_server.control_name(lookup), "p0.recaulk.test")
+        def missing(host, port):
+            raise pane_server.socket.gaierror("missing")
+        self.assertIsNone(pane_server.control_name(missing))
+
     def test_pages_over_http(self):
         for python in PYTHONS:
             for name in ("origins", "hits"):
