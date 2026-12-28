@@ -24,7 +24,7 @@ def collect(run):
     units = {}
     for name in verify.final_units.PROGRAMS:
         status, lines = run(name)
-        lines = [line.strip() for line in lines if line.strip().startswith(('UNIT ', 'CASE ', 'engine, answering '))]
+        lines = verify.final_units.report_lines(lines)
         # bound.py uses 124 for timeout and 128 + signal for interruption.
         # run-unit.sh can also report the inner program's signal in its summary.
         for i, line in enumerate(lines):

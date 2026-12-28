@@ -6,6 +6,14 @@ from __future__ import print_function
 PROGRAMS = ('host', 'main_process', 'download_race', 'window_race', 'engine', 'engine-wk', 'wk_bridge')
 
 
+TIMED = ('main_process', 'download_race', 'window_race', 'engine')
+PREFIXES = ('UNIT ', 'CASE ') + tuple(name + ', answering ' for name in TIMED)
+
+
+def report_lines(lines):
+    return [line.strip() for line in lines if line.strip().startswith(PREFIXES)]
+
+
 def expected(table, engine):
     cases = []
     for line in table:
@@ -23,8 +31,7 @@ def judge(units, table):
     """UNITS maps program names to run-unit.sh lines. Never infer a pass from exit status alone."""
     missing = []
     for name in PROGRAMS:
-        lines = [line.strip() for line in units.get(name, []) if line.strip()]
-        reports = [line for line in lines if line.startswith(('UNIT ', 'CASE ', 'engine, answering '))]
+        reports = report_lines(units.get(name, []))
         if any(line.startswith('UNIT ') and ' FAIL' in line or
                line.startswith('CASE ') and line.split()[3:4] == ['FAIL'] for line in reports):
             return 'FAIL ' + name
@@ -47,6 +54,9 @@ def judge(units, table):
                 wanted = (['engine, answering at-once:'.split()] + wanted +
                           ['engine, answering a-turn-late:'.split()] + wanted)
             if not wanted or cases != wanted:
+                missing.append(name)
+        elif name in TIMED:
+            if reports != [name + ', answering at-once:', name + ', answering a-turn-late:']:
                 missing.append(name)
         elif reports:
             missing.append(name)

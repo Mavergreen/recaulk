@@ -15,6 +15,8 @@ class FinalUnits(unittest.TestCase):
     def setUp(self):
         self.units = {name: ['UNIT %s PASS' % name] for name in
                       ('host', 'main_process', 'download_race', 'window_race', 'engine', 'engine-wk', 'wk_bridge')}
+        for name in ('main_process', 'download_race', 'window_race'):
+            self.units[name][:0] = ['  %s, answering at-once:' % name, '  %s, answering a-turn-late:' % name]
         self.units['wk_bridge'].insert(0, '  CASE wk claims PASS')
         old = ['  CASE webkit1 %s PASS' % case for case in ('common', 'hosted', 'old')] + ['  CASE webkit1 new SKIP reason']
         self.units['engine'] = (['  engine, answering at-once:'] + old +
@@ -31,6 +33,19 @@ class FinalUnits(unittest.TestCase):
                 for change in ([], [lines[i], lines[i]]):
                     bad = dict(self.units, **{name: lines[:i] + change + lines[i+1:]})
                     self.assertEqual(final_units.judge(bad, self.table).split()[0], 'INCOMPLETE', (name, i, change))
+
+    def test_timing_evidence_survives_collection(self):
+        import run_final
+        collected = run_final.collect(lambda name: (0, ['unrelated'] + self.units[name]))
+        for name, lines in self.units.items():
+            self.assertEqual(collected[name], [line.strip() for line in lines])
+
+    def test_timing_order_and_program(self):
+        for name in ('main_process', 'download_race', 'window_race'):
+            first, second, summary = self.units[name]
+            for wrong in ([summary], [second, first, summary], [first, 'host, answering a-turn-late:', summary]):
+                bad = dict(self.units, **{name: wrong})
+                self.assertEqual(final_units.judge(bad, self.table), 'INCOMPLETE ' + name)
 
     def test_wrong_engine_skips_and_notrun(self):
         for line in ['CASE webkit1 common PASS', 'CASE wk common SKIP reason', 'CASE wk common NOTRUN not available here']:
