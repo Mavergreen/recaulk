@@ -64,6 +64,31 @@ rm -rf "$BT/test-bin"
 out="$(cd "$F" && env -i PATH=/usr/bin:/bin RECAULK_BUILD="$BT" RECAULK_TEST_PHASE=run sh tests/fake.sh 2>&1)" \
   && bad "run_phase_compiles_nothing: passed with no built program: $out"
 
+# spec: tests/guest/run-runtime-tests.sh --before-install -- a test marked (RECAULK_BEFORE_INSTALL) runs with the option and
+#       only then, and the option refuses a run that names an installed product
+sed -e '2s/$/, before the pkg (RECAULK_BEFORE_INSTALL)/' "$F/tests/fake.sh" > "$F/tests/early.sh"
+for t in early fake; do
+  mkdir -p "$BT/test-bin/$t"
+  echo built > "$BT/test-bin/$t/prog"
+done
+out="$(cd "$F" && env RECAULK_BUILD="$BT" sh tests/guest/run-runtime-tests.sh --before-install 2>&1)" || bad "before_install: exited non-zero: $out"
+case "$out" in *tests/fake.sh*) bad "before_install_runs_only_the_marked: $out" ;; *"ok tests/early.sh"*) ;; *) bad "before_install_runs_the_marked: $out" ;; esac
+out="$(cd "$F" && env RECAULK_BUILD="$BT" sh tests/guest/run-runtime-tests.sh 2>&1)" || bad "after_install: exited non-zero: $out"
+case "$out" in *tests/early.sh*) bad "after_install_leaves_out_the_marked: $out" ;; *"ok tests/fake.sh"*) ;; *) bad "after_install_runs_the_rest: $out" ;; esac
+out="$(cd "$F" && env RECAULK_BUILD="$BT" RECAULK_INSTALLED=/nonexistent sh tests/guest/run-runtime-tests.sh --before-install 2>&1)" \
+  && bad "before_install_refuses_an_installed_product: runner passed: $out"
+rm "$F/tests/early.sh"
+rm -rf "$BT/test-bin"
+
+# spec: tests/guest/run-runtime-tests.sh -- a passing test that left out a case says which and why in the guest's log
+cat > "$F/tests/partly.sh" <<'EOF'
+#!/bin/sh
+echo "SKIP: a_case: no such tool"
+EOF
+out="$(cd "$F" && env RECAULK_BUILD="$BT" sh tests/guest/run-runtime-tests.sh tests/partly.sh 2>&1)" || bad "partly_skipped: runner failed: $out"
+case "$out" in *"SKIP: a_case: no such tool"*"ok tests/partly.sh"*) ;; *) bad "partly_skipped_says_why: $out" ;; esac
+rm "$F/tests/partly.sh"
+
 # spec: README.md "Tests" -- on the guest a skip is a failure, and the runner names the test
 cat > "$F/tests/skips.sh" <<'EOF'
 #!/bin/sh

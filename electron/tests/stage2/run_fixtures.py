@@ -11,7 +11,8 @@ else it differs.
 
 Three sets run: the slugs of required-slugs.json; each negative again with its one protection taken out, "noticed" only if
 each of its claims then fails and says something else than before; and the questions of questions.json, which are only
-recorded. A claim that required-slugs.json calls only told need not be noticed.
+recorded. A claim that required-slugs.json calls only told need not be noticed. What an INCOMPLETE question had already
+answered is kept with it, and an answer that begins with "failed: " or "not asked: " is of a case that went wrong alone.
 
 --record is for a genuine Electron. Where expected-differences.json says that its version does otherwise than our design,
 the slug must differ in just the claims listed, with just the answers listed, and has no protection to take out.
@@ -33,39 +34,25 @@ import tempfile
 import time
 import uuid
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURES = os.path.join(HERE, 'fixtures')
+import fixture_files
+from fixture_files import FIXTURES, HERE, load, slugs
 
 FUSE_SENTINEL = b'dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX'
-FILE_FUSE = 7  # build/fuses/fuses.json5 at 44.12.2: grant_file_protocol_extra_privileges
+# build/fuses/fuses.json5 at 44.12.2: its place, and what a question calls it
+FUSES = {'file': 7, 'node_options': 2, 'inspect': 3}  # grant_file_protocol_extra_privileges, node_options, node_cli_inspect
 FRAMEWORK = 'Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework'
 
 
 class Incomplete(Exception):
-    pass
-
-
-def load(name):
-    with open(os.path.join(HERE, name), encoding='utf-8') as f:
-        return json.load(f)
+    def __init__(self, why, out=''):
+        super().__init__(why)
+        self.out = out
 
 
 # ---- what runs
 
-def slugs(required):
-    """[(class, app, slug, negative, about)], in the file's order."""
-    found = []
-    for cell in required['cells']:
-        for sign in ('positive', 'negative'):
-            for about in cell[sign]:
-                found.append((cell['class'], cell['app'], '%s-%s' % (cell['kind'], about), sign == 'negative', about))
-    return found
-
-
 def stage(app, to, unprotected=False):
-    """One runnable app in the new directory `to`: the shared files, then the app's own over them."""
-    shutil.copytree(os.path.join(FIXTURES, 'common'), to)
-    shutil.copytree(os.path.join(FIXTURES, app), to, dirs_exist_ok=True)
+    fixture_files.stage(app, to)
     if unprotected:
         own = os.path.join(FIXTURES, 'unprotected')
         os.rename(os.path.join(to, 'preferences.js'), os.path.join(to, 'class-preferences.js'))
@@ -130,6 +117,10 @@ def stop(group, seconds):
     return False
 
 
+class StillRunning(Incomplete):
+    """It didn't end by itself in the time it had."""
+
+
 def launch(command, seconds, grace=5):
     """(exit status, stdout, stderr's end). Raises Incomplete if it is still running after `seconds`, or if anything that it
     started is still running `grace` seconds after it ended. However this ends, nothing in the launch's own process group is
@@ -148,11 +139,11 @@ def launch(command, seconds, grace=5):
             process.wait()
             stop(process.pid, 0)
             if isinstance(e, subprocess.TimeoutExpired):
-                raise Incomplete('still running after %g s; stderr ends: %s' % (seconds, text(err, 400).strip()))
+                raise StillRunning('still running after %g s; stderr ends: %s' % (seconds, text(err, 400).strip()), text(out))
             raise
         if stop(process.pid, grace):
             raise Incomplete('exit status %d, and it left a program running for %g s more; stderr ends: %s'
-                             % (status, grace, text(err, 400).strip()))
+                             % (status, grace, text(err, 400).strip()), text(out))
         return status, text(out), text(err, 400).strip()
 
 
@@ -183,6 +174,33 @@ def answer(status, out, err, slug, step, version):
                                                  or key == 'claims' and set(one) == {'got', 'one_of'}):
                 raise Incomplete('%s %r is not a got and a want' % (key, name))
     return said
+
+
+def whole(out, slug, step, version):
+    """Whether a question's launch had said all it had to say."""
+    try:
+        judge(answer(0, out, '', slug, step, version), question=True)
+    except Incomplete:
+        return False
+    return True
+
+
+def noted(out):
+    """{name: answer} of a launch that was not complete: the notes that it printed one by one, and its last line's."""
+    found = {}
+    for line in out.splitlines():
+        if line.startswith(('{"noted"', '{"fixture"')):
+            try:
+                said = json.loads(line)
+                found.update([said['noted']] if 'noted' in said else said['notes'])
+            except (ValueError, KeyError, TypeError):
+                pass
+    return found
+
+
+def went_wrong(record):
+    """The cases of a question that has other answers, but none for these."""
+    return sorted(n for n, got in record.get('notes', {}).items() if isinstance(got, str) and got.startswith(('failed: ', 'not asked: ')))
 
 
 # JSON's true equals Python's 1, and must not here.
@@ -220,6 +238,21 @@ def judge(said, negative=False, question=False):
     return 'holds' if not differing(said) else 'differs'
 
 
+def settled(record, known, negative=False, question=False):
+    """The verdict of a complete record, where a version that is known to differ gives the answers `known`."""
+    verdict = judge(record, negative, question)
+    if known and same({n: record['claims'][n]['got'] for n in differing(record)}, known):
+        return 'differs, expected'
+    return 'no longer differs' if known and verdict == 'holds' else verdict
+
+
+def twin_settled(record, twin, only_told):
+    """(the verdict of a twin whose protection is out, the claims that did not notice)"""
+    judge(twin, True)
+    blind = unnoticed(record, twin)
+    return 'unnoticed' if set(blind) - set(only_told) or len(blind) == len(record['claims']) else 'noticed', blind
+
+
 class Runner:
     def __init__(self, electron, version, seconds=40, budget=900, extra=(), grace=5, clock=time.monotonic):
         self.electron, self.version, self.seconds, self.extra, self.clock = electron, version, seconds, list(extra), clock
@@ -233,11 +266,15 @@ class Runner:
             record = self.launches(own, app, slug, launches, negative, question, unprotected)
         except (Incomplete, OSError, subprocess.SubprocessError) as e:
             record = {'verdict': 'INCOMPLETE', 'why': str(e)}
+            heard = noted(getattr(e, 'out', '')) if question else {}
+            if heard:
+                record['notes'] = heard
         try:
             shutil.rmtree(own)
         except OSError as e:
             why = '%s; ' % record['why'] if 'why' in record else ''
-            record = {'verdict': 'INCOMPLETE', 'why': '%sits directory could not be removed: %s' % (why, e)}
+            record = dict({k: record[k] for k in ('notes',) if question and k in record}, verdict='INCOMPLETE',
+                          why='%sits directory could not be removed: %s' % (why, e))
         # The directory differs from run to run, and a record is compared with the next one.
         text = json.dumps(record)
         for name in (os.path.realpath(own), own):
@@ -258,8 +295,23 @@ class Runner:
             if left <= 0:
                 raise Incomplete('out of time before it could start')
             command = [self.electron] + self.extra + [staged, 'fixture=%s' % slug, 'step=%d' % step] + words
-            one = answer(*launch(command, min(self.seconds, left), self.grace), slug, step, self.version)
-            for key in said:
+            try:
+                status, out, err = launch(command, min(self.seconds, left), self.grace)
+            except StillRunning as e:
+                # Its last line comes after every answer, and only the quit after that. How an app ends is no part of the question
+                # here: the questions that ask it do so of apps of their own.
+                if not question or not whole(e.out, slug, step, self.version):
+                    raise
+                status, out, err = 0, e.out, ''
+                said['never_ended'] = str(e).split(';')[0]
+            try:
+                one = answer(status, out, err, slug, step, self.version)
+                if question:
+                    judge(one, question=True)
+            except Incomplete as e:
+                e.out = out
+                raise
+            for key in ('claims', 'controls', 'notes'):
                 for name in one[key]:
                     if name in said[key]:
                         raise Incomplete('two launches both report %r' % name)
@@ -286,15 +338,16 @@ def codesign(app):
                     '--preserve-metadata=entitlements,requirements,flags,runtime', app], check=True)
 
 
-def without_file_fuse(app, to, sign=codesign):
-    """A copy of Electron.app at `to` whose file: pages have no extra privileges. The path of its executable."""
+def without_fuse(app, to, name, sign=codesign):
+    """A copy of Electron.app at `to` that has one fuse off. The path of its executable."""
+    fuse = FUSES[name]
     shutil.copytree(app, to, symlinks=True)
     framework = os.path.join(to, FRAMEWORK)
     with open(framework, 'r+b') as f:
         at, states = fuses(f.read())
-        if len(states) <= FILE_FUSE or states[FILE_FUSE] != '1':
-            raise Incomplete('fuse %d is not on in %r' % (FILE_FUSE, states))
-        f.seek(at + FILE_FUSE)
+        if len(states) <= fuse or states[fuse] != '1':
+            raise Incomplete('fuse %d is not on in %r' % (fuse, states))
+        f.seek(at + fuse)
         f.write(b'0')
     sign(to)
     return os.path.join(to, 'Contents/MacOS/Electron')
@@ -310,8 +363,9 @@ def expectation(expected, version, about):
     return None
 
 
-def run(runner, required, questions, only='', fuse_off=False, expected=None, say=print, keep=lambda result: None):
-    """{'fixtures', 'unprotected', 'questions'}, each fixture's record. `keep` is given what there is after each one."""
+def run(runner, required, questions, only='', fuse=None, expected=None, say=print, keep=lambda result: None):
+    """{'fixtures', 'unprotected', 'questions'}, each fixture's record. `keep` is given what there is after each one.
+    With the name of a fuse, only the questions that are asked again without it."""
     result = {'fixtures': {}, 'unprotected': {}, 'questions': {}}
 
     def note(where, name, record):
@@ -319,10 +373,15 @@ def run(runner, required, questions, only='', fuse_off=False, expected=None, say
         if 'claims' in record and record['verdict'] not in ('noticed', 'recorded'):
             why = '; '.join(['%s: got %s' % (n, json.dumps(record['claims'][n]['got'])) for n in differing(record)]
                             + record.get('told', []) + ['not noticed: ' + n for n in record.get('unnoticed', [])])
+        if where == 'question' and record.get('notes'):
+            wrong = went_wrong(record)
+            why = '; '.join([why] * bool(why) + ['%d answers' % len(record['notes'])] * (record['verdict'] == 'INCOMPLETE')
+                            + ['no answer for: ' + ', '.join(wrong)] * bool(wrong)
+                            + ['every answer came, but it was %s' % record.get('never_ended')] * ('never_ended' in record))
         say('%-10s %s %s%s' % (record['verdict'], where, name, ': ' + why if why else ''))
         keep(result)
 
-    if not fuse_off:
+    if not fuse:
         for cls, app, slug, negative, about in slugs(required):
             if only not in '%s/%s' % (cls, slug):
                 continue
@@ -332,10 +391,7 @@ def run(runner, required, questions, only='', fuse_off=False, expected=None, say
             if 'claims' in record:
                 record['told'] = sorted('%s: refused' % n for n, c in record['claims'].items()
                                         if 'one_of' in c and c['got'] == 'refused')
-                if known and same({n: record['claims'][n]['got'] for n in differing(record)}, known):
-                    record['verdict'] = 'differs, expected'
-                elif known and record['verdict'] == 'holds':
-                    record['verdict'] = 'no longer differs'
+                record['verdict'] = settled(record, known, negative)
             result['fixtures'].setdefault(cls, {})[slug] = record
             note(cls, slug, record)
             if not negative or known or about in required['never_unprotected']:
@@ -345,21 +401,49 @@ def run(runner, required, questions, only='', fuse_off=False, expected=None, say
                 if 'claims' not in record:
                     twin = {'verdict': 'INCOMPLETE', 'why': 'the protected one is INCOMPLETE, so there is nothing to compare'}
                 else:
-                    twin['unnoticed'] = unnoticed(record, twin)
-                    blind = set(twin['unnoticed']) - set(required['only_told'].get(about, {}))
-                    twin['verdict'] = 'unnoticed' if blind or len(twin['unnoticed']) == len(record['claims']) else 'noticed'
+                    twin['verdict'], twin['unnoticed'] = twin_settled(record, twin, required['only_told'].get(about, {}))
             result['unprotected'].setdefault(cls, {})[slug] = twin
             note(cls, slug + ', unprotected', twin)
-    for name in asked(questions, runner.version, only, fuse_off):
-        record = runner.fixture(questions['app'], name, question=True)
+    apps = {q['name']: q.get('app', questions['app']) for q in questions['questions']}
+    for name in asked(questions, runner.version, only, fuse):
+        record = runner.fixture(apps[name], name, question=True)
         result['questions'][name] = record
         note('question', name, record)
     return result
 
 
-def asked(questions, version, only, fuse_off):
-    return [q['name'] for q in questions['questions']
-            if only in 'questions/%s' % q['name'] and (not fuse_off or version in q.get('fuse_off', []))]
+def asked(questions, version, only, fuse=None):
+    return [q['name'] for q in questions['questions'] if only in 'questions/%s' % q['name']
+            and (not fuse or version in q.get('fuse_off', []) and q.get('fuse', 'file') == fuse)]
+
+
+def without_each_fuse(electron, args, questions, end, own, say, keep):
+    """The questions of each fuse, asked of a copy that has only that one off. One that can't be made costs no other."""
+    result = {'fixtures': {}, 'unprotected': {}, 'questions': {}}
+    for fuse in FUSES:
+        names = asked(questions, args.version, args.only, fuse)
+        if not names:
+            continue
+        copy = os.path.join(own, fuse, 'Electron.app')
+        try:
+            os.mkdir(os.path.dirname(copy))
+            executable = without_fuse(electron.rpartition('/Contents/MacOS/')[0], copy, fuse)
+            with open(os.path.join(copy, FRAMEWORK), 'rb') as f:
+                states = fuses(f.read())[1]
+            runner = Runner(executable, args.version, args.seconds, end - time.monotonic(), args.extra)
+            part = run(runner, None, questions, args.only, fuse, None, say)['questions']
+            result['questions'].update({name: dict(record, fuse_off=fuse, fuses=states) for name, record in part.items()})
+        except (Incomplete, OSError, subprocess.SubprocessError) as e:
+            result['questions'].update(nothing_ran(names, e, own, say))
+        shutil.rmtree(os.path.dirname(copy), ignore_errors=True)
+        keep(result)
+    return result
+
+
+def nothing_ran(names, error, own, say):
+    why = 'nothing could run: %s' % str(error).replace(own, 'OWN')
+    say('INCOMPLETE ' + why)
+    return {name: {'verdict': 'INCOMPLETE', 'why': why} for name in names}
 
 
 def verdicts(result):
@@ -383,7 +467,7 @@ def summary(result, version, record):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--electron', required=True, help='the executable; with --file-fuse-off, the one inside Electron.app')
+    parser.add_argument('--electron', required=True, help='the executable; with --fuses-off, the one inside Electron.app')
     parser.add_argument('--version', required=True)
     parser.add_argument('--out')
     parser.add_argument('--record', action='store_true')
@@ -391,15 +475,15 @@ def main(argv=None):
     parser.add_argument('--seconds', type=float, default=40, help='for each launch')
     parser.add_argument('--budget', type=float, default=900, help='for the whole run, in seconds')
     parser.add_argument('--extra', action='append', default=[], help='an argument for Electron itself, as --extra=--flag')
-    parser.add_argument('--file-fuse-off', action='store_true',
-                        help='ask only what the fuse for file: pages changes, of a copy of the app that has it off')
+    parser.add_argument('--fuses-off', action='store_true',
+                        help='ask only the questions that have a fuse_off, of copies of the app that have their fuse off')
     args = parser.parse_args(argv)
     if not re.fullmatch(r'\d+\.\d+\.\d+', args.version):
         parser.error('--version must be a whole version')
 
     required, questions = load('required-slugs.json'), load('questions.json')
     facts = dict(electron=args.version, macos=platform.mac_ver()[0], machine=platform.machine(), partial=bool(args.only),
-                 fuse_off=args.file_fuse_off)
+                 fuse_off=args.fuses_off)
     result = {'fixtures': {}, 'unprotected': {}, 'questions': {}}
 
     def keep(result, whole=False):
@@ -417,23 +501,20 @@ def main(argv=None):
     own = tempfile.mkdtemp(prefix='electron-')
     try:
         electron = os.path.abspath(args.electron)
-        app = electron.rpartition('/Contents/MacOS/')[0]
-        if args.file_fuse_off:
-            copy = os.path.join(own, 'Electron.app')
-            electron, app = without_file_fuse(app, copy), copy
-        framework = os.path.join(app, FRAMEWORK)
-        if app and os.path.exists(framework):
-            with open(framework, 'rb') as f:
-                facts['fuses'] = fuses(f.read())[1]
-        runner = Runner(electron, args.version, args.seconds, args.budget, args.extra)
-        result = run(runner, required, questions, args.only, args.file_fuse_off,
-                     load('expected-differences.json') if args.record else None, say, keep)
+        if args.fuses_off:
+            result = without_each_fuse(electron, args, questions, time.monotonic() + args.budget, own, say, keep)
+        else:
+            app = electron.rpartition('/Contents/MacOS/')[0]
+            framework = os.path.join(app, FRAMEWORK)
+            if app and os.path.exists(framework):
+                with open(framework, 'rb') as f:
+                    facts['fuses'] = fuses(f.read())[1]
+            runner = Runner(electron, args.version, args.seconds, args.budget, args.extra)
+            result = run(runner, required, questions, args.only, None,
+                         load('expected-differences.json') if args.record else None, say, keep)
     except (Incomplete, OSError, subprocess.SubprocessError) as e:
         # Only what comes before the first fixture ends here: a fixture's own failure is its record.
-        why = 'nothing could run: %s' % str(e).replace(own, 'OWN')
-        say('INCOMPLETE ' + why)
-        result['questions'] = {name: {'verdict': 'INCOMPLETE', 'why': why}
-                               for name in asked(questions, args.version, args.only, args.file_fuse_off)}
+        result['questions'] = nothing_ran(asked(questions, args.version, args.only), e, own, say)
     finally:
         shutil.rmtree(own, ignore_errors=True)
     keep(result, whole=True)

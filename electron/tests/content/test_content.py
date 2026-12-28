@@ -1,6 +1,7 @@
 # platform: host-agnostic
 # spec: electron/content/grammar.md -- the committed content of I = 1, C = 0 is what the document says it is
 import copy
+import glob
 import hashlib
 import json
 import os
@@ -509,6 +510,72 @@ class Classes(unittest.TestCase):
             c.got_worse("full", "fine")
 
 
+class EngineRows(unittest.TestCase):
+    """WKWebView's engine says what becomes of every preference: electron/runtime/host/EHWKPreferences.m"""
+    # name -> (what it takes, or None for any value; what goes without a word; what is lost otherwise)
+    SOURCE = read(os.path.join(ROOT, "electron", "runtime", "host", "EHWKPreferences.m")).decode("utf-8")
+    FOUND = re.findall(r'^    \{"(\w+)", (?:NULL|"([^"]*)"), "([^"]*)", "([^"]*)"\},', SOURCE, re.M)
+    ROWS = {name: (takes.split() or None, quiet.split(), loss) for name, takes, quiet, loss in FOUND}
+    CONTENTS = sorted(glob.glob(os.path.join(CONTENT, "I1-C*")))
+
+    @staticmethod
+    def among(value, texts):
+        text = "'%s'" % value if isinstance(value, str) else json.dumps(value)
+        return text in texts or (isinstance(value, str) and "string" in texts) or \
+            (not isinstance(value, bool) and isinstance(value, (int, float)) and value > 0 and "positive" in texts)
+
+    def loaded(self, name):
+        return [json.loads(read(os.path.join(d, name)).decode("utf-8")) for d in self.CONTENTS]
+
+    def test_each_row_was_read(self):
+        table = self.SOURCE.split("kRows[] = {")[1].split("\n};")[0]
+        self.assertEqual(len(self.FOUND), len(re.findall(r'\{\s*"', table)))
+        self.assertEqual(len(self.ROWS), len(self.FOUND), "a name has two rows")
+
+    def test_every_preference_has_a_row(self):
+        self.assertTrue(self.CONTENTS)
+        for d in self.loaded("preferences.json"):
+            self.assertEqual({p["name"]: p["class"] == "inert" for p in d["preferences"]},
+                             {name: row[0] is None for name, row in self.ROWS.items()}, d["content"])
+
+    def test_every_class_can_be_made(self):
+        for d in self.loaded("classes.json"):
+            for each in d["classes"]:
+                for name, rule in each["preferences"].items():
+                    self.assertEqual(rule["kind"], "equals", (each["id"], name))
+                    self.assertTrue(self.among(rule["value"], self.ROWS[name][0]), (each["id"], name, rule["value"]))
+
+    def test_what_must_be_stated_is_what_every_class_states(self):
+        stated = re.search(r'kStated = @"([^"]*)"', self.SOURCE).group(1).split()
+        for d in self.loaded("classes.json"):
+            for each in d["classes"]:
+                self.assertEqual(sorted(stated + ["webviewTag"]), sorted(each["preferences"]), each["id"])
+
+    def test_electron_s_defaults_are_taken_without_a_word(self):
+        classed = {p["name"]: p["class"] for d in self.loaded("preferences.json") for p in d["preferences"]}
+        spoken = set()
+        for d in self.loaded("defaults-table.json"):
+            for version in d["versions"]:
+                values = {p["name"]: p["default"] for p in version["preferences"]}
+                values["sandbox"] = True    # as every class has it
+                for rule in version["after_defaults"]:
+                    if all(values[i["name"]] in i["in"] for i in rule["if"]):
+                        values.update(rule["set"])
+                for name, value in values.items():
+                    if classed[name] == "constrained":
+                        continue
+                    takes, quiet, loss = self.ROWS[name]
+                    self.assertTrue(takes is None or self.among(value, takes), (version["electron"], name, value))
+                    if not self.among(value, quiet):
+                        spoken.add(name)
+        self.assertEqual(spoken, {"enableWebSQL"})
+
+    def test_a_loss_has_words(self):
+        for name, (takes, quiet, loss) in self.ROWS.items():
+            if takes is not None and set(takes) - set(quiet):
+                self.assertTrue(loss, name)
+
+
 class CxxRuntime(unittest.TestCase):
     def test_check(self):
         # spec: grammar.md "The C++ runtime" -- the same product, at least the release the addon needs
@@ -716,6 +783,19 @@ class Spi(unittest.TestCase):
                 if s["selector"] == "-[WKWebView _webProcessIdentifier]" and got["mode"] in ("session", "sandbox"):
                     continue
                 self.assertIn(s["selector"], json.dumps(got), e)
+
+    def test_private_methods_it_implements(self):
+        # spec: electron/sdk/SPI.md, Implemented, never called -- each private method that the runtime's own classes have
+        with open(os.path.join(ROOT, "electron", "sdk", "SPI.md"), encoding="utf-8") as f:
+            part = f.read().split("## Implemented, never called", 1)[1].split("\n## ", 1)[0]
+        host = os.path.join(ROOT, "electron", "runtime", "host")
+        have = set()
+        for n in sorted(os.listdir(host)):
+            if n.startswith("EHWK") and n.endswith(".m"):
+                with open(os.path.join(host, n), encoding="utf-8") as f:
+                    for m in re.findall(r"^[-+] \([^)\n]*\)(_\w*:[^{;]*)\{", f.read(), re.M):
+                        have.add("".join(re.findall(r"(\w+:)\(", m)))
+        self.assertEqual(have, set(re.findall(r"-\[\w+ (_[\w:]+)\]", part)))
 
 
 if __name__ == "__main__":

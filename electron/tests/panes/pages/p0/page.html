@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<!-- spec: ../../probes.m "p0": what a secure page is allowed to load over http. Query: http=ORIGIN (the guest name whose secure context we measure), loop=ORIGIN, leg=NAME. -->
+<html><head><meta charset="utf-8"><title>p0</title></head><body>
+<script>
+'use strict';
+(function () {
+  var q = {}, seen = {script: false, frame: false, fetch: false, xhr: false, image: false, loopback: false, settled: 0};
+  seen.startedMs = Math.round(performance.now());
+  Object.defineProperty(seen, 'observedMs', {
+    enumerable: true, get: function () { return Math.round(performance.now()) - seen.startedMs; }
+  });
+  seen.timing = {script: null, frame: null, fetch: null, xhr: null, image: null, loopback: null};
+  // A callback can report an error. Only the checks below and the page scripts say what ran.
+  function finish(part, event) {
+    if (seen.timing[part]) return;
+    seen.timing[part] = {event: event, ms: Math.round(performance.now()) - seen.startedMs};
+    seen.settled++;
+  }
+  location.search.slice(1).split('&').forEach(function (p) { p = p.split('='); q[p[0]] = decodeURIComponent(p[1]); });
+  var url = function (origin, file) { return origin + '/p0/' + file + '?leg=' + q.leg; };
+  seen.origin = location.origin;
+  seen.target = q.http;
+  seen.launched = [];
+  seen.turnMs = null;
+  Object.defineProperty(seen, 'readyState', {
+    enumerable: true, get: function () { return document.readyState; }
+  });
+  // Independent of the resource callbacks. An early inline script can run
+  // while the parser is still waiting for the rest of the document.
+  seen.parserTail = false;
+  seen.domReady = false;
+  document.addEventListener('DOMContentLoaded', function () { seen.domReady = true; });
+  Object.defineProperty(seen, 'responseEnd', {
+    enumerable: true, get: function () {
+      var entries = performance.getEntriesByType && performance.getEntriesByType('navigation');
+      return entries && entries.length && typeof entries[0].responseEnd === 'number' ? entries[0].responseEnd : null;
+    }
+  });
+  window.p0 = seen;
+  seen.setupError = null;
+  var operation = 'timer';
+  function record(error) {
+    seen.setupError = {operation: operation, name: String(error && error.name || 'Error').slice(0, 64),
+      message: String(error && error.message || error).slice(0, 160)};
+  }
+  function add(part, name, attributes) {
+    operation = part;
+    var e = document.createElement(name);
+    e.onload = function () { finish(part, 'load'); };
+    e.onerror = function () { finish(part, 'error'); };
+    for (var a in attributes) e[a] = attributes[a];
+    document.body.appendChild(e);
+    seen.launched.push(part);
+    return e;
+  }
+  try {
+    setTimeout(function () { seen.turnMs = Math.round(performance.now()) - seen.startedMs; }, 0);
+    operation = 'frame listener';
+    window.addEventListener('message', function (e) { if (e.data === 'frame ran') seen.frame = true; });
+    add('script', 'script', {src: url(q.http, 'script.js')});
+    var frame = add('frame', 'iframe', {src: url(q.http, 'frame.html')});
+    var parentLoaded = false;
+    window.addEventListener('load', function () { parentLoaded = true; });
+    Object.defineProperty(seen, 'frameStatus', {
+      enumerable: true, get: function () {
+        var doc = frame.contentDocument;
+        return {
+          src: frame.src, connected: frame.isConnected, parentLoaded: parentLoaded,
+          documentURL: doc && doc.URL, readyState: doc && doc.readyState,
+          entries: performance.getEntriesByName ? performance.getEntriesByName(frame.src).length : null
+        };
+      }
+    });
+    add('loopback', 'script', {src: url(q.loop, 'loopback.js')});
+    var image = add('image', 'img', {src: url(q.http, 'image.svg')});
+    image.addEventListener('load', function () { seen.image = image.naturalWidth > 0; });
+    operation = 'fetch';
+    fetch(url(q.http, 'data.txt')).then(function (r) { return r.text(); }).then(function (text) {
+      seen.fetch = text.indexOf('p0 data') === 0;
+      finish('fetch', 'response');
+    }).catch(function () { finish('fetch', 'error'); });
+    seen.launched.push('fetch');
+    operation = 'xhr';
+    var x = new XMLHttpRequest();
+    x.onloadend = function () { finish('xhr', 'loadend'); };
+    x.onload = function () { seen.xhr = x.responseText.indexOf('p0 data') === 0; };
+    operation = 'xhr.open';
+    x.open('GET', url(q.http, 'xhr.txt'));
+    operation = 'xhr.send';
+    x.send();
+    seen.launched.push('xhr');
+  } catch (error) {
+    record(error);
+    if (operation === 'xhr.open' || operation === 'xhr.send') finish('xhr', 'throw');
+    else throw error;
+  }
+})();
+</script>
+<script>window.p0.parserTail = true;</script></body></html>

@@ -24,8 +24,14 @@ COMMANDS = [re.compile(c) for c in (
     r'set -eu', r'mkdir "\$RUNNER_TEMP/answers"', r'for v in [\d. ]+', r'done',
     r'sh tests/electron-(fixtures|fixture-flows)\.sh',
     r'do sh electron/tests/stage2/fetch-genuine\.sh "\$v" arm64 "\$RUNNER_TEMP/genuine"',
-    r'python3 -B "\$RUN" --record --version [\d.]+ --extra=--use-mock-keychain( --budget \d+)?( --file-fuse-off)?'
-    r' --electron "\$RUNNER_TEMP/genuine/[\d.]+/Electron\.app/Contents/MacOS/Electron" --out "\$RUNNER_TEMP/answers/[\w.-]+\.json"')]
+    r'python3 -B "\$RUN" --record --version [\d.]+ --extra=--use-mock-keychain( --budget \d+)?( --fuses-off)?'
+    r' --electron "\$RUNNER_TEMP/genuine/[\d.]+/Electron\.app/Contents/MacOS/Electron" --out "\$RUNNER_TEMP/answers/[\w.-]+\.json"',
+    r'test "\$GITHUB_ACTIONS" = true && defaults write com\.github\.Electron ApplePersistenceIgnoreState -bool YES')]
+# It changes the settings of the user who runs it, so it stands in the job only, and every file that names it is seen here.
+SETTING = r'ApplePersistenceIgnoreState|defaults +write +(-app +)?["\']?com\.github\.Electron'
+# What macOS then says on Electron's stderr, which a record of a question that was cut short has. Nothing runs a record.
+RECORD = re.compile(r'electron/tests/stage2/expected/[\d.]+(-fuse-off)?\.json')
+TOLD = 'ApplePersistenceIgnoreState: Existing state will not be touched.'
 
 
 def files():
@@ -46,7 +52,7 @@ def text_of(f):
         return ''
 
 
-others = {f: t for f in files() for t in [text_of(f)] if re.search(NAMES, t)}
+others = {f: t for f in files() for t in [text_of(f)] if re.search(NAMES + '|' + SETTING, t)}
 mine = open('.github/workflows/' + NAME).read()
 
 
@@ -117,7 +123,7 @@ def problems(text, others):
     budgets = [int(n) for n in re.findall(r'--budget (\d+)', body)]
     if len(budgets) != body.count('python3 ') or sum(budgets) > 28 * 60:
         found.append('its runs may take %s s, more than leaves time to upload' % budgets)
-    if '--file-fuse-off' not in body:
+    if '--fuses-off' not in body:
         found.append('it does not ask with the fuse off')
     if re.search(r'curl|wget|continue-on-error', body):
         found.append('it fetches without a pin, or hides a failure')
@@ -126,6 +132,11 @@ def problems(text, others):
     for f, t in others.items():
         if re.search(NAMES, t) and not MAY.fullmatch(f):
             found.append('%s mentions it' % f)
+        if re.search(SETTING, t.replace(TOLD, '') if RECORD.fullmatch(f) else t) and f not in ('.github/workflows/' + NAME, 'tests/electron-genuine-workflow.sh'):
+            found.append('%s has the setting for the runner' % f)
+    first = body.find('defaults write')
+    if not 0 <= first < body.find('python3 '):
+        found.append('windows may be opened again')
     return found
 
 
@@ -158,7 +169,7 @@ mutants = {
     'a job\'s own permission': edit('    timeout-minutes: 10\n', '    timeout-minutes: 10\n    permissions: write-all\n'),
     'a fetch with no pin': edit('          mkdir "$RUNNER_TEMP/answers"', '          curl -O https://example.org/x'),
     'a version left out': edit('--version 28.3.3 ', '--version 44.12.2 '),
-    'no fuse off': edit(' --file-fuse-off', ''),
+    'no fuse off': edit(' --fuses-off', ''),
     'a hidden failure': edit('    timeout-minutes: 35\n', '    timeout-minutes: 35\n    continue-on-error: true\n'),
     'no time limit': edit('    timeout-minutes: 35\n', ''),
     'a longer time limit': edit('    timeout-minutes: 35\n', '    timeout-minutes: 360\n'),
@@ -178,13 +189,20 @@ mutants = {
     'another place, in the line': edit('do sh electron', 'do ELECTRON_RELEASES=https://example.org sh electron'),
     'another place, for every job': edit('\njobs:\n', '\nenv:\n  ELECTRON_RELEASES: https://example.org\njobs:\n'),
     'another runner': edit('RUN: electron/tests/stage2/run_fixtures.py', 'RUN: build/cut.py'),
-    'a longer budget': edit('--budget 780', '--budget 7800'),
-    'no budget': edit(' --budget 780', ''),
+    'a longer budget': edit('--budget 700', '--budget 7000'),
+    'no budget': edit(' --budget 700', ''),
+    'the setting on any Mac': edit('test "$GITHUB_ACTIONS" = true && ', ''),
+    'another setting': edit('ApplePersistenceIgnoreState', 'Other'),
+    'no setting': edit('        run: test "$GITHUB_ACTIONS" = true && defaults write com.github.Electron ApplePersistenceIgnoreState -bool YES\n', ''),
     'answers lost': edit('        if: always()\n', ''),
 }
 missed = [n for n, t in mutants.items() if not problems(t, others)]
 elsewhere = {'.github/workflows/release.yml': 'gh workflow run electron-genuine.yml', 'Makefile': 'gh workflow run electron-genuine.yml',
              'build/x.sh': 'python3 electron/tests/stage2/run_fixtures.py', 'tests/x.sh': 'sh electron/tests/stage2/fetch-genuine.sh',
+             'electron/tests/stage2/x.sh': 'defaults write com.github.Electron ApplePersistenceIgnoreState -bool YES',
+             'electron/tests/stage2/y.py': "['defaults', 'write', d, 'ApplePersistenceIgnoreState']",
+             'electron/tests/stage2/expected/1.2.3.json': TOLD + ' defaults write com.github.Electron ApplePersistenceIgnoreState -bool YES',
+             'electron/tests/stage2/z.py': TOLD,
              '.github/actions/x/action.yml': 'gh api repos/x/actions/workflows/electron-genuine.yml/dispatches'}
 missed += [f + ' starts it' for f, line in elsewhere.items() if not problems(mine, dict(others, **{f: line}))]
 if missed:

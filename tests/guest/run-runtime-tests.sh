@@ -6,14 +6,26 @@
 #       each under a bound (RECAULK_GUEST_TEST_BOUND, default 300 s) that kills it and all it started,
 #       and all within a budget (RECAULK_GUEST_BUDGET, default 2700 s) past which the rest are named as
 #       not run; a hang, a failure, a skip (77) and a test not run fail by name, and the script exits 1.
+#       A test's own output is passed on, so a passing one that left out a case says so with a "SKIP: CASE: REASON" line.
+#       --before-install runs instead the ones line 2 also marks (RECAULK_BEFORE_INSTALL), which need a system without
+#       the pkg; without it they are left out, and tests/workflow.sh holds that the job runs both.
 set -eu
 cd "$(dirname "$0")/../.."
 : "${RECAULK_BUILD:?set RECAULK_BUILD to the build tree the build phase made}"
 bound="${RECAULK_GUEST_TEST_BOUND:-300}"
 budget="${RECAULK_GUEST_BUDGET:-2700}"
+before=
+if [ "${1:-}" = --before-install ]; then
+  before=1
+  shift
+  [ -z "${RECAULK_INSTALLED:-}" ] || { echo "FAIL: --before-install is for a system without the pkg, and RECAULK_INSTALLED names one"; exit 1; }
+fi
 if [ "$#" -eq 0 ]; then
   for t in tests/*.sh; do
     if sed -n 2p "$t" | grep -q '(RECAULK_TEST_PHASE)' && grep -q '^runtime_half$' "$t"; then
+      mark=
+      if sed -n 2p "$t" | grep -q '(RECAULK_BEFORE_INSTALL)'; then mark=1; fi
+      [ "$mark" = "$before" ] || continue
       set -- "$@" "$t"
     fi
   done

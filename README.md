@@ -1297,6 +1297,10 @@ starting `#` are comments. Each release attaches the same file as `recaulk-notic
 that links `librecaulk.a` can take the members its link pulls in (ld64's `-why_load`, or the
 `__recaulk_apsl` strings in its output) and assemble its own NOTICE from those lines.
 
+The Electron runtime's reader of receipts has HFS+'s tables for comparing names, from two headers of Apple's xnu. They are
+in `electron/content/schemas/hfs-names.json`, and `electron/runtime/content/embed-names.py` makes the C from it
+with the notice, in the same section. No released file has them yet; the first that does adds its line to `notices.tsv`.
+
 ## SDK declaration metadata
 
 `share/sdk-metadata/recipes.json` is data, not code: recipes that let an Objective-C target built
@@ -1828,6 +1832,8 @@ A test that runs an x86_64 program has two halves, and `RECAULK_TEST_PHASE` says
   `RECAULK_BUILD` names the build tree; `RECAULK_INSTALLED`, when set, names the installed Recaulk the
   tests use instead of the build tree's stage, whose libraries must be the same bytes. `tests/guest/run-runtime-tests.sh` runs every such test this
   way, each bounded at 300 s; a hang, a failure or a skip fails.
+  The few that need a system without the pkg are marked `(RECAULK_BEFORE_INSTALL)` on line 2, and the guest runs
+  them with `--before-install` before it installs the pkg.
 - `both`: both halves in one run, natively on a 10.9 machine with the Command Line Tools.
 
 Unset, it is `both` on 10.9 and `build` elsewhere. CI builds on Linux, installs the pkg on a real 10.9.5

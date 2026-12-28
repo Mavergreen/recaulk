@@ -133,10 +133,24 @@ for want in 'needs: \[build\]' 'timeout-minutes: \$\{\{ inputs\.electron_probes 
     'got="\$\(/usr/libexec/PlistBuddy -c .Print :version. /usr/local/mavergreen/recaulk/mavergreen.plist\)"' \
     '/usr/local/bin/mavergreen check' \
     'aqua-session: true' \
-    'RECAULK_BUILD="\$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh' \
-    'sh build/launch-updater.sh'; do
+    'RECAULK_BUILD="\$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh \|\| late="\$late run-runtime-tests.sh"' \
+    'sh build/launch-updater.sh \|\| late="\$late launch-updater.sh"' \
+    'if \[ "\$\{RECAULK_ELECTRON_PROBES:-\}" = true \]; then sh electron-probes/probes/guest-lanes.sh electron-probe-inputs; fi'; do
   printf '%s\n' "$om" | grep -Eq "^ *(- )?$want\$" || { echo "the on-mavericks job lacks a line $want"; exit 1; }
 done
+# spec: electron/tests/probes/guest-run.sh -- a guest run is scarce, so what fails after the install does not stop the probes;
+#       it is told and fails the job when the script ends, however it ends
+[ "$(printf '%s\n' "$om" | sed -n '/^            late=$/,/launch-updater\.sh/p' | sed 's/^ *//')" = 'late=
+trap '\''[ -z "$late" ] || { echo "FAIL: after the pkg was installed, these failed:$late; see above"; exit 1; }'\'' EXIT
+RECAULK_BUILD="$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh || late="$late run-runtime-tests.sh"
+sh build/launch-updater.sh || late="$late launch-updater.sh"' ] && [ "$(printf '%s\n' "$om" | grep -c "^ *trap ")" -eq 1 ] \
+  || { echo "on-mavericks must keep a failure after the install for its end, and fail then"; exit 1; }
+# spec: tests/guest/run-runtime-tests.sh --before-install -- the tests that need a system without the pkg run right before
+#       it is installed, so after a Recaulk the image carried is gone
+[ "$(printf '%s\n' "$om" | grep -A1 'run-runtime-tests\.sh --before-install')" = \
+  '            RECAULK_BUILD="$PWD/mm-build/recaulk" /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh --before-install || { early=$?; echo "FAIL: the tests before the install exited $early; going on, and this job will fail"; }
+            sudo installer -pkg "dist/recaulk-$RECAULK_VERSION.pkg" -target /' ] \
+  || { echo "on-mavericks must run the tests marked (RECAULK_BEFORE_INSTALL) right before it installs the pkg"; exit 1; }
 [ "$(printf '%s\n' "$om" | grep -c '^    if:')" -eq 1 ] \
   && printf '%s\n' "$om" | grep -qxF "    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository" \
   || { echo "on-mavericks may be skipped only for a fork's pull request"; exit 1; }
@@ -243,8 +257,16 @@ job build | grep -qxF '          (cd "$RUNNER_TEMP/electron-probes" && tar -czf 
 job build | grep -qxF '          sh tests/electron/probes-build.sh' && job build | grep -qxF '          sh tests/electron/probes-verify.sh' \
   && [ "$(job build | steps 'tests/electron/probes-' | grep -c .)" -eq 1 ] && ! job build | steps 'tests/electron/probes-' | grep -qx gated \
   || { echo "the build job must run tests/electron/probes-build.sh and probes-verify.sh on every run"; exit 1; }
-[ "$(printf '%s\n' "$om" | steps 'electron-probe|MavericksShipyard|shipyard/|apt-get' | grep -vxF '      - name: Install this run'"'"'s pkg on Mac OS X 10.9, run the runtime tests against it and launch the updater' | tr '\n' ' ')" = 'gated gated gated gated ' ] \
-  || { echo "on-mavericks: the shipyard install and the probes' download, unpack and fetch run only when asked"; exit 1; }
+# spec: tests/electron/accept-c.sh -- likewise
+job build | grep -qxF '        run: sh tests/electron/accept-c.sh' && [ "$(job build | steps 'tests/electron/accept-c' | grep -c .)" -eq 1 ] \
+  && ! job build | steps 'tests/electron/accept-c' | grep -qx gated \
+  || { echo "the build job must run tests/electron/accept-c.sh on every run"; exit 1; }
+# spec: tests/electron/loader.sh -- likewise
+job build | grep -qxF '        run: sh tests/electron/loader.sh' && [ "$(job build | steps 'tests/electron/loader' | grep -c .)" -eq 1 ] \
+  && ! job build | steps 'tests/electron/loader' | grep -qx gated \
+  || { echo "the build job must run tests/electron/loader.sh on every run"; exit 1; }
+[ "$(printf '%s\n' "$om" | steps 'electron-probe|MavericksShipyard|shipyard/|apt-get' | grep -vxF '      - name: Install this run'"'"'s pkg on Mac OS X 10.9, run the runtime tests against it and launch the updater' | grep -vxF '      - name: Run the probes that need a fresh user, logged in by a restart of the guest' | tr '\n' ' ')" = 'gated gated gated gated gated ' ] \
+  || { echo "on-mavericks: the shipyard install and the probes' download, unpack, selection and fetch run only when asked"; exit 1; }
 printf '%s\n' "$om" | grep -qxF '          name: electron-probes' \
   && printf '%s\n' "$om" | grep -qxF '        run: mkdir electron-probes && tar -xzf "$RUNNER_TEMP/electron-probes.tgz" -C electron-probes' \
   && printf '%s\n' "$om" | grep -qxF '          sh build/fetch-electron-probe-inputs.sh electron-probe-inputs' \
@@ -254,10 +276,33 @@ printf '%s\n' "$om" | grep -qxF '          RECAULK_ELECTRON_PROBES: ${{ inputs.e
   || { echo "the guest step must pass RECAULK_ELECTRON_PROBES in"; exit 1; }
 # spec: electron/tests/probes/guest-run.sh -- the guest's script runs the probes only when asked, and last: after the
 #       runtime tests and the updater, so nothing the probes change in the guest reaches a check publish waits on
-[ "$(printf '%s\n' "$om" | grep -A2 'sh tests/guest/run-runtime-tests\.sh$' | sed 1d)" = \
-  '            sh build/launch-updater.sh
-            if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi' ] \
-  || { echo "the guest runs launch-updater.sh after run-runtime-tests.sh, then guest-run.sh when asked"; exit 1; }
+[ "$(printf '%s\n' "$om" | grep -A2 'sh tests/guest/run-runtime-tests\.sh || late=' | sed 1d)" = \
+  '            sh build/launch-updater.sh || late="$late launch-updater.sh"
+            if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-lanes.sh electron-probe-inputs; fi' ] \
+  || { echo "the guest runs launch-updater.sh after run-runtime-tests.sh, then guest-lanes.sh when asked"; exit 1; }
+# spec: electron/tests/probes/selection.py -- the runner reads the selection from the build the guest gets, before it boots, so one
+#       that build cannot run stops the job there. Only with node selected is there a prepare, before the login, and no sampling of the guest's processes; and
+#       no guest is cached after a prepare
+[ "$(printf '%s\n' "$om" | grep -A3 '^      - name: Read what the probes run$')" = \
+  '      - name: Read what the probes run
+        if: inputs.electron_probes
+        id: probes
+        run: python3 electron-probes/probes/selection.py output >> "$GITHUB_OUTPUT"' ] \
+  && [ "$(printf '%s\n' "$om" | grep -e '^      - name: Unpack the probes' -e '^      - name: Read what the probes run' | tail -1)" = '      - name: Read what the probes run' ] \
+  && [ "$(printf '%s\n' "$om" | grep -n -e 'id: probes$' -e 'uses: Mavergreen/mavericks-vm@' | sed 's/^[0-9]*: *//' | tr '\n' ' ')" = 'id: probes uses: Mavergreen/mavericks-vm@v1 ' ] \
+  && [ "$(printf '%s\n' "$om" | grep -c 'steps\.probes')" -eq 3 ] \
+  && printf '%s\n' "$om" | grep -qxF "          prepare: \${{ steps.probes.outputs.node == 'true' && 'sh electron-probes/probes/guest-prepare.sh' || '' }}" \
+  && printf '%s\n' "$om" | grep -qxF "          watch-processes: \${{ steps.probes.outputs.node != 'true' }}" \
+  && printf '%s\n' "$om" | grep -qxF '          cache-after-prepare: false' \
+  || { echo "on-mavericks must read the probes' selection before the guest, and give node its prepare, unwatched and uncached"; exit 1; }
+# spec: electron/tests/probes/selection.py FRESH -- what needs the fresh user runs once, in a step after the guest's: exactly when the selection
+#       says fresh=true, for which guest-lanes.sh runs nothing before it, and whether or not the runtime tests passed
+[ "$(printf '%s\n' "$om" | grep -A2 '^      - name: Run the probes that need a fresh user')" = \
+  '      - name: Run the probes that need a fresh user, logged in by a restart of the guest
+        if: ${{ !cancelled() && inputs.electron_probes && steps.probes.outputs.fresh == '"'true'"' }}
+        run: sh electron-probes/probes/runner-fresh-user.sh electron-probes/probes electron-probe-inputs' ] \
+  && [ "$(printf '%s\n' "$om" | grep -e '^      - name: ' -e '^      - uses: ' | tail -1)" = '      - name: Run the probes that need a fresh user, logged in by a restart of the guest' ] \
+  || { echo "on-mavericks must end with the step that runs what needs the fresh user"; exit 1; }
 # spec: electron/tests/probes/guest-run.sh -- nothing else changes on a probes dispatch: every line of release.yml that
 #       reads the input, or a variable it becomes, is one of these, so a use not reviewed here fails
 uses="$(grep -E 'electron_probes|ELECTRON_PROBES' "$w" | sed 's/^ *//' | LC_ALL=C sort | uniq -c | sed 's/^ *//')"
@@ -267,8 +312,9 @@ uses="$(grep -E 'electron_probes|ELECTRON_PROBES' "$w" | sed 's/^ *//' | LC_ALL=
 1 electron_probes:
 1 envs: RECAULK_VERSION RECAULK_KEXT_LOAD RECAULK_ELECTRON_PROBES
 1 if [ "$pub" = yes ] && [ "${ELECTRON_PROBES:-}" = true ]; then
-1 if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi
-6 if: inputs.electron_probes
+1 if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-lanes.sh electron-probe-inputs; fi
+1 if: ${{ !cancelled() && inputs.electron_probes && steps.probes.outputs.fresh == '"'true'"' }}
+7 if: inputs.electron_probes
 1 if: needs.version-check.outputs.publish != '"'"'yes'"'"' && !inputs.electron_probes
 1 timeout-minutes: ${{ inputs.electron_probes && 120 || 60 }}' ] \
   || { echo "release.yml reads electron_probes where nothing reviewed it does:"; printf '%s\n' "$uses"; exit 1; }
@@ -296,5 +342,53 @@ sed "s/^\( *if: \)needs\.version-check\.outputs\.publish != 'yes' && !inputs\.el
 for m in no-step no-pr probes-only; do
   ! cmp -s "$w" "$tmp/$m.yml" || { echo "mutant $m changed nothing, so it tests nothing"; exit 1; }
   ! checks_pin "$tmp/$m.yml" || { echo "the Aqua WebKit pin check accepts mutant $m"; exit 1; }
+done
+# spec: tests/electron/sdk-declarations-source.sh -- checks_source FILE: FILE's build job compares the WebKit declarations
+#       with WebKit's source by exactly this step, on every run that does not publish, and no other step does
+checks_source() {
+  [ "$(grep -v '^ *#' "$1" | grep -c 'sdk-declarations-source')" -eq 1 ] && [ "$(awk '
+    /^  [a-z-]*:$/ { on = ($0 == "  build:"); show = 0 }
+    on && /^      - / { show = /WebKit declarations are/ }
+    show && !/^ *#/ && !/^ *$/' "$1")" = \
+  '      - name: The Electron runtime'"'"'s WebKit declarations are WebKit'"'"'s
+        if: needs.version-check.outputs.publish != '"'"'yes'"'"'
+        run: sh tests/electron/sdk-declarations-source.sh' ]
+}
+checks_source "$w" || { echo "the build job must compare the WebKit declarations with WebKit's source on every run that does not publish, and on no other"; exit 1; }
+sed '/sdk-declarations-source/d' "$w" > "$tmp/source-gone.yml"
+awk '/WebKit declarations are/ { print; getline; next } { print }' "$w" > "$tmp/source-publishing.yml"
+sed "/WebKit declarations are/,/run:/s/publish != 'yes'/publish == 'yes'/" "$w" > "$tmp/source-only-publishing.yml"
+for m in source-gone source-publishing source-only-publishing; do
+  ! cmp -s "$w" "$tmp/$m.yml" || { echo "mutant $m changed nothing, so it tests nothing"; exit 1; }
+  ! checks_source "$tmp/$m.yml" || { echo "the WebKit declarations check accepts mutant $m"; exit 1; }
+done
+# spec: build/fetch-node24.sh -- checks_node24 FILE: FILE's build job builds the Electron runtime's Node parts by exactly
+#       this step, on every run that doesn't publish. Nothing a release ships uses node24, so its host being down must not
+#       stop one
+checks_node24() {
+  [ "$(awk '
+    function judge() { if (step ~ /node-facts|runasnode|NODE24_DIR/) printf "%s", step }
+    /^  [a-z-]*:$/ { judge(); step = ""; on = ($0 == "  build:"); next }
+    !on || /^ *#/ || /^ *$/ { next }
+    /^      - / { judge(); step = "" }
+    { step = step $0 "\n" }
+    END { judge() }' "$1")" = \
+  '      - name: The Electron runtime'"'"'s Node parts build against the pinned node24
+        if: needs.version-check.outputs.publish != '"'"'yes'"'"'
+        env:
+          NODE24_DIR: ${{ runner.temp }}/node24
+        run: |
+          set -eu
+          sh tests/electron/node-facts.sh' ] \
+    && [ "$(grep -cE 'node-facts|runasnode|fetch-node24' "$1")" -eq 1 ]
+}
+checks_node24 "$w" || { echo "the build job must build the Electron runtime's Node parts on every run that doesn't publish, and on no other"; exit 1; }
+# spec: build/fetch-node24.sh -- the check above must see the step gone, its condition gone, and pull requests skipped
+sed "/^      - name: The Electron runtime's Node parts/,/node-facts\.sh/d" "$w" > "$tmp/node24-no-step.yml"
+sed "/^      - name: The Electron runtime's Node parts/{n;d;}" "$w" > "$tmp/node24-always.yml"
+sed "/^      - name: The Electron runtime's Node parts/{n;s/if: /if: github.event_name != 'pull_request' \&\& /;}" "$w" > "$tmp/node24-no-pr.yml"
+for m in node24-no-step node24-always node24-no-pr; do
+  ! cmp -s "$w" "$tmp/$m.yml" || { echo "mutant $m changed nothing, so it tests nothing"; exit 1; }
+  ! checks_node24 "$tmp/$m.yml" || { echo "the node24 step's check accepts mutant $m"; exit 1; }
 done
 echo "workflow OK"

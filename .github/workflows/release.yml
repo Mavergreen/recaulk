@@ -162,6 +162,23 @@ jobs:
           sh tests/electron/probes-build.sh
           sh tests/electron/probes-verify.sh
 
+      # spec: tests/electron/accept-c.sh -- not at the top level of tests/ either. Here it has AddressSanitizer, which 10.9 lacks
+      - name: The Electron runtime's C acceptance agrees with the interface content's reference
+        run: sh tests/electron/accept-c.sh
+      # spec: tests/electron/loader.sh -- likewise. The loader itself runs on 10.9 only, so here it is built and read
+      - name: The Electron runtime's loader links what it may, and its observations keep to their schema
+        run: sh tests/electron/loader.sh
+
+      # spec: tests/electron/ -- as above, run-repo-tests.sh does not reach these. A run that publishes skips them: nothing
+      #       it ships uses node24, whose host being down must not stop a release
+      - name: The Electron runtime's Node parts build against the pinned node24
+        if: needs.version-check.outputs.publish != 'yes'
+        env:
+          NODE24_DIR: ${{ runner.temp }}/node24
+        run: |
+          set -eu
+          sh tests/electron/node-facts.sh
+
       # spec: components/aquawebkit/version -- a Renovate bump moves VERSION alone, so each pull request checks that
       #       SHA256 is that release's digest; otherwise the bump would merge green and fail the next probes run. A run
       #       that publishes skips it, since Recaulk ships no byte of the dmg and its host being down must not stop a
@@ -169,6 +186,13 @@ jobs:
       - name: Aqua WebKit's pinned SHA256 is its pinned VERSION's
         if: needs.version-check.outputs.publish != 'yes' && !inputs.electron_probes
         run: sh build/fetch-electron-probe-inputs.sh --aqua-webkit "$RUNNER_TEMP/aqua-webkit"
+
+      # spec: electron/sdk/webkit-source -- the declarations against WebKit's own files at the recorded commit. A run that
+      #       publishes skips it: GitHub's raw host or WebKit's repository being down must not stop a release, and
+      #       tests/electron-sdk.sh holds the declarations to the committed record on every run
+      - name: The Electron runtime's WebKit declarations are WebKit's
+        if: needs.version-check.outputs.publish != 'yes'
+        run: sh tests/electron/sdk-declarations-source.sh
 
       # spec: electron/tests/probes/guest-run.sh -- the probes the guest runs when a dispatch asks, in an artifact
       #       of their own: recaulk-tests is what every run tests. They are the build probes-build.sh just tested
@@ -365,8 +389,8 @@ jobs:
     needs: [build]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    # spec: electron/tests/baseline/guest-baseline.sh -- a probes dispatch adds five runs of the upstream suites,
-    #       within a budget of 4500 s: 75 minutes at worst beside the job's own
+    # spec: electron/tests/probes/selection.py ROOM -- a probes dispatch may add 6300 s, 105 minutes, to the job's own; a
+    #       selection that may take longer is refused
     timeout-minutes: ${{ inputs.electron_probes && 120 || 60 }}
     permissions:
       contents: read
@@ -400,6 +424,11 @@ jobs:
       - name: Unpack the probes into the workspace the guest gets
         if: inputs.electron_probes
         run: mkdir electron-probes && tar -xzf "$RUNNER_TEMP/electron-probes.tgz" -C electron-probes
+      # spec: electron/tests/probes/selection.py -- read from the build the guest gets: one it could not run stops the job here
+      - name: Read what the probes run
+        if: inputs.electron_probes
+        id: probes
+        run: python3 electron-probes/probes/selection.py output >> "$GITHUB_OUTPUT"
       - name: Fetch what the probes install in the guest
         if: inputs.electron_probes
         run: |
@@ -420,6 +449,10 @@ jobs:
           debug-on-error: true
           # spec: README.md "Tests" -- the provider's real-delivery tests launch apps, which needs an Aqua session
           aqua-session: true
+          # spec: electron/tests/probes/selection.py node -- half of it runs before the login, and both halves measure time
+          prepare: ${{ steps.probes.outputs.node == 'true' && 'sh electron-probes/probes/guest-prepare.sh' || '' }}
+          watch-processes: ${{ steps.probes.outputs.node != 'true' }}
+          cache-after-prepare: false
           run: |
             set -eu
             sw_vers
@@ -429,14 +462,25 @@ jobs:
             if [ -e /usr/local/mavergreen/recaulk ] || pkgutil --pkg-info dev.mavergreen.recaulk >/dev/null 2>&1; then
               echo "a Recaulk the image carried survived its removal, so the tests could not prove this run's pkg installed"; exit 1
             fi
+            # spec: tests/guest-job-script.sh -- a failure here is kept for the last line, so the later suites still report
+            early=0
+            RECAULK_BUILD="$PWD/mm-build/recaulk" /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh --before-install || { early=$?; echo "FAIL: the tests before the install exited $early; going on, and this job will fail"; }
             sudo installer -pkg "dist/recaulk-$RECAULK_VERSION.pkg" -target /
             /usr/local/bin/mavergreen check
             got="$(/usr/libexec/PlistBuddy -c 'Print :version' /usr/local/mavergreen/recaulk/mavergreen.plist)"
             [ "$got" = "$RECAULK_VERSION" ] || { echo "the installed Recaulk is $got, not this run's $RECAULK_VERSION"; exit 1; }
             # platform: 10.9's ssh PATH lacks /usr/local/bin; the helper runs its command as this user inside Aqua (sudo -E)
-            RECAULK_BUILD="$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh
-            sh build/launch-updater.sh
-            if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-run.sh electron-probe-inputs; fi
+            # spec: tests/workflow.sh -- a failure of either still lets the probes report, and the job fails when they end
+            late=
+            trap '[ -z "$late" ] || { echo "FAIL: after the pkg was installed, these failed:$late; see above"; exit 1; }' EXIT
+            RECAULK_BUILD="$PWD/mm-build/recaulk" RECAULK_INSTALLED=/usr/local/mavergreen/recaulk /usr/local/bin/guest-macosx-aqua sh tests/guest/run-runtime-tests.sh || late="$late run-runtime-tests.sh"
+            sh build/launch-updater.sh || late="$late launch-updater.sh"
+            if [ "${RECAULK_ELECTRON_PROBES:-}" = true ]; then sh electron-probes/probes/guest-lanes.sh electron-probe-inputs; fi
+            [ "$early" = 0 ] || { echo "FAIL: the tests that ran before the pkg was installed exited $early; see above"; exit 1; }
+      # spec: electron/tests/probes/runner-fresh-user.sh -- the guest is still up; only a boot logs a user in, so this restarts it
+      - name: Run the probes that need a fresh user, logged in by a restart of the guest
+        if: ${{ !cancelled() && inputs.electron_probes && steps.probes.outputs.fresh == 'true' }}
+        run: sh electron-probes/probes/runner-fresh-user.sh electron-probes/probes electron-probe-inputs
 
   # spec: tests/guest/run-macos-tier.sh -- the macOS-only tests that need only family packages run on a pristine 10.9.5
   #       guest, at full depth and honestly, against the toolchain Recaulk pins (build/guest-toolchain.sh), which the

@@ -43,25 +43,29 @@ jobs:
           set -eu
           mkdir "$RUNNER_TEMP/answers"
           for v in 28.3.3 44.12.2; do sh electron/tests/stage2/fetch-genuine.sh "$v" arm64 "$RUNNER_TEMP/genuine"; done
+      # platform: AppKit counts an app's starts that ended badly, and may ask on the next one whether to open its windows again.
+      #       Some questions end an app so, and nobody answers here. Only this disposable runner's own user is told
+      - name: No windows are opened again
+        run: test "$GITHUB_ACTIONS" = true && defaults write com.github.Electron ApplePersistenceIgnoreState -bool YES
       # spec: electron/tests/stage2/run_fixtures.py -- each run writes its record whatever it finds, so one that fails
       #       keeps none of the others from running, and the budgets leave the job time to upload what there is
       # platform: Chromium's cookie store asks for a Keychain item, which can show a dialog that nobody answers here;
       #       --use-mock-keychain keeps it from asking
       - name: Electron 28.3.3
         run: >-
-          python3 -B "$RUN" --record --version 28.3.3 --extra=--use-mock-keychain --budget 780
+          python3 -B "$RUN" --record --version 28.3.3 --extra=--use-mock-keychain --budget 700
           --electron "$RUNNER_TEMP/genuine/28.3.3/Electron.app/Contents/MacOS/Electron"
           --out "$RUNNER_TEMP/answers/28.3.3.json"
       - name: Electron 44.12.2
         if: ${{ !cancelled() }}
         run: >-
-          python3 -B "$RUN" --record --version 44.12.2 --extra=--use-mock-keychain --budget 780
+          python3 -B "$RUN" --record --version 44.12.2 --extra=--use-mock-keychain --budget 700
           --electron "$RUNNER_TEMP/genuine/44.12.2/Electron.app/Contents/MacOS/Electron"
           --out "$RUNNER_TEMP/answers/44.12.2.json"
-      - name: Electron 44.12.2, with no extra privileges for file pages
+      - name: Electron 44.12.2, with one fuse off at a time
         if: ${{ !cancelled() }}
         run: >-
-          python3 -B "$RUN" --record --version 44.12.2 --extra=--use-mock-keychain --budget 120 --file-fuse-off
+          python3 -B "$RUN" --record --version 44.12.2 --extra=--use-mock-keychain --budget 240 --fuses-off
           --electron "$RUNNER_TEMP/genuine/44.12.2/Electron.app/Contents/MacOS/Electron"
           --out "$RUNNER_TEMP/answers/44.12.2-fuse-off.json"
       - uses: actions/upload-artifact@v7

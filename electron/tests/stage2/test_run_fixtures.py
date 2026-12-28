@@ -72,6 +72,15 @@ class OneFixture(WithProgram):
         self.incomplete('say(); time.sleep(60)', 'still running after', seconds=1)
         self.assertLess(time.monotonic() - start, 20)
 
+    def test_a_question_that_never_ends_keeps_a_whole_answer(self):
+        got = self.fixture("say(notes={'a': 1}); time.sleep(60)", question=True, seconds=1)
+        self.assertEqual([got.get(k) for k in ('verdict', 'notes', 'never_ended', 'why')],
+                         ['recorded', {'a': 1}, 'still running after 1 s', None])
+        self.assertNotIn('never_ended', self.fixture("say(notes={'a': 1})", question=True))
+        for body in ("print(json.dumps({'noted': ['a', 1]}), flush=True)", 'say(notes={})', "say(notes={'a': 1}, error='x')",
+                     "say(notes={'a': 1}); say(notes={'a': 1})", "say(notes={'a': 1}, controls={'c': {'got': 1, 'want': 2}})"):
+            self.incomplete(body + '; time.sleep(60)', 'still running after', question=True, seconds=1)
+
     def test_a_hang_takes_its_children_along(self):
         mark = os.path.join(self.own, 'child')
         self.incomplete('''
@@ -192,18 +201,42 @@ else:
         self.assertEqual(got['notes'], {'where': 'OWN/data', 'real': 'OWN/app'})
 
 
+class Kept(WithProgram):
+    # spec: fixtures/more/run.js -- it prints each answer as it has it, and the last line has them all again
+    ONE = "print(json.dumps({'noted': ['one', 1]}), flush=True); "
+
+    def test_an_incomplete_question_keeps_what_it_answered(self):
+        for rest, notes in (('time.sleep(60)', {'one': 1}), ('sys.exit(3)', {'one': 1}),
+                            ("say(notes={'one': 1, 'two': 2}, error='it broke')", {'one': 1, 'two': 2}),
+                            ("say(claims={}, notes={'one': 1, 'two': 2}, controls={'k': {'got': 1, 'want': 2}})", {'one': 1, 'two': 2}),
+                            ("print('{\"noted\": [')", {'one': 1})):
+            got = self.fixture(self.ONE + rest, seconds=1, question=True)
+            self.assertEqual((got['verdict'], got['notes']), ('INCOMPLETE', notes), rest)
+        self.assertNotIn('notes', self.fixture('sys.exit(3)', question=True))
+        self.assertNotIn('notes', self.fixture(self.ONE + 'sys.exit(3)'))
+
+    def test_a_case_that_went_wrong_is_named(self):
+        lines = []
+        notes = {'a': 'failed: x', 'b': 'not asked: y', 'c': 'z', 'd': {'failed: ': 1}}
+        self.assertEqual(r.went_wrong({'notes': notes}), ['a', 'b'])
+        r.run(r.Runner(self.program('say(claims={}, notes=%r)' % notes), '1.2.3', 10), dict(REQUIRED, cells=[]), QUESTIONS, say=lines.append)
+        self.assertEqual([x.split(': ', 1)[1] for x in lines], ['no answer for: a, b'] * 2)
+
+
 class Stage(WithProgram):
     def read(self, *names):
         with open(os.path.join(self.own, *names), encoding='utf-8') as f:
             return f.read()
 
     def test_apps(self):
-        for app in ('a1', 'a2', 'a3', 'questions'):
+        for app in ('a1', 'a2', 'a3', 'questions', 'more', 'later'):
             r.stage(app, os.path.join(self.own, app))
             self.assertEqual(json.loads(self.read(app, 'package.json'))['main'], 'main.js')
             for name in ('main.js', 'run.js', 'pages/page.html'):
                 self.assertTrue(os.path.exists(os.path.join(self.own, app, name)), name)
             self.assertFalse(os.path.exists(os.path.join(self.own, app, 'leaky.js')))
+        self.assertEqual(self.read('later', 'run.js'), self.read('more', 'run.js'))
+        self.assertNotEqual(self.read('later', 'main.js'), self.read('more', 'main.js'))
 
     def test_unprotected(self):
         r.stage('a1', os.path.join(self.own, 'app'), unprotected=True)
@@ -315,7 +348,7 @@ say(claims=dict(two, **bad)) if unprotected else say(claims=two)'''
         self.assertEqual((r.verdicts(result), status), ([], 2))
 
     def test_fuse_off_asks_only_its_questions(self):
-        result, (_, status), _ = self.result('say()', fuse_off=True)
+        result, (_, status), _ = self.result('say()', fuse='file')
         self.assertEqual((list(result['questions']), result['fixtures'], status), (['asked'], {}, 0))
 
     def test_main_writes_the_record(self):
@@ -364,16 +397,31 @@ say(claims={})''' % (out, seen))
     def test_a_failed_fuse_leaves_a_record(self):
         out = os.path.join(self.own, 'out.json')
         for electron in ('nothing/Electron.app/Contents/MacOS/Electron', 'nothing'):
-            status = self.main(['--electron', os.path.join(self.own, electron), '--version', '44.12.2', '--file-fuse-off', '--out', out])
+            status = self.main(['--electron', os.path.join(self.own, electron), '--version', '44.12.2', '--fuses-off', '--out', out])
             with open(out) as f:
                 got = json.load(f)
-            self.assertEqual((status, got['whole'], got['fuse_off'], list(got['questions'])), (2, True, True, ['fetch-file']))
-            self.assertEqual(got['questions']['fetch-file']['verdict'], 'INCOMPLETE')
-            self.assertIn('nothing could run', got['questions']['fetch-file']['why'])
+            self.assertEqual((status, got['whole'], got['fuse_off'], list(got['questions'])), (2, True, True, sorted(['fetch-file', 'nodes', 'signals'])))
+            for one in got['questions'].values():
+                self.assertEqual(one['verdict'], 'INCOMPLETE')
+                self.assertIn('nothing could run', one['why'])
+
+    def test_each_fuse_has_its_own_copy(self):
+        app, out = Fuse.app(self), os.path.join(self.own, 'out.json')
+        os.rename(self.program("say(electron='44.12.2', claims={}, notes={'at': os.path.basename(os.path.dirname(__file__))})"),
+                  os.path.join(app, 'Contents/MacOS/Electron'))
+        r.without_fuse.__defaults__, kept = ((lambda to: None),), r.without_fuse.__defaults__
+        self.addCleanup(setattr, r.without_fuse, '__defaults__', kept)
+        status = self.main(['--electron', os.path.join(app, 'Contents/MacOS/Electron'), '--version', '44.12.2', '--fuses-off', '--out', out])
+        with open(out) as f:
+            got = json.load(f)['questions']
+        self.assertEqual({n: (x['verdict'], x['fuse_off'], x['fuses']) for n, x in got.items()},
+                         {'fetch-file': ('recorded', 'file', '101100001'), 'nodes': ('recorded', 'node_options', '100100011'),
+                          'signals': ('recorded', 'inspect', '101000011')})
+        self.assertEqual(status, 0)
 
 
 class Fuse(WithProgram):
-    def app(self, states=b'100011010', times=1, version=1):
+    def app(self, states=b'101100011', times=1, version=1):
         app = os.path.join(self.own, 'Electron.app')
         framework = os.path.join(app, r.FRAMEWORK)
         os.makedirs(os.path.dirname(framework))
@@ -387,10 +435,10 @@ class Fuse(WithProgram):
         app, to, signed = self.app(), os.path.join(self.own, 'copy.app'), []
         with open(os.path.join(app, r.FRAMEWORK), 'rb') as f:
             before = f.read()
-        self.assertEqual(r.without_file_fuse(app, to, signed.append), os.path.join(to, 'Contents/MacOS/Electron'))
+        self.assertEqual(r.without_fuse(app, to, 'file', signed.append), os.path.join(to, 'Contents/MacOS/Electron'))
         with open(os.path.join(to, r.FRAMEWORK), 'rb') as f:
             after = f.read()
-        self.assertEqual((r.fuses(before)[1], r.fuses(after)[1], signed), ('100011010', '100011000', [to]))
+        self.assertEqual((r.fuses(before)[1], r.fuses(after)[1], signed), ('101100011', '101100001', [to]))
         self.assertEqual([i for i in range(len(before)) if before[i] != after[i]], [r.fuses(before)[0] + 7])
         self.assertEqual(len(before), len(after))
         with open(os.path.join(app, r.FRAMEWORK), 'rb') as f:
@@ -400,7 +448,7 @@ class Fuse(WithProgram):
     def refuses(self, **more):
         signed = []
         with self.assertRaises(r.Incomplete):
-            r.without_file_fuse(self.app(**more), os.path.join(self.own, 'copy.app'), signed.append)
+            r.without_fuse(self.app(**more), os.path.join(self.own, 'copy.app'), 'file', signed.append)
         self.assertEqual(signed, [])
 
     def test_already_off(self):
