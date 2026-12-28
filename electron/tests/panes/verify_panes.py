@@ -766,6 +766,60 @@ def pending_resources(checks, leg):
     return pending
 
 
+def valid_hit(hit):
+    return (isinstance(hit, dict) and hit.get("origin") in ("http", "loop", "https")
+            and isinstance(hit.get("path"), (str, type(u""))) and hit["path"].startswith("/"))
+
+
+def positive_frame(report, leg):
+    hits = report.get("hits")
+    if (report.get("requestLogComplete") is not True or not isinstance(hits, list)
+            or not all(valid_hit(hit) for hit in hits)):
+        return False
+    ran = report["checks"][leg]["ran"]
+    return (not pending_resources(report["checks"], leg) and ran.get("setupError", False) is None
+            and ran.get("settled") == 6 and all(ran.get(k) is True for k in P0_FILES)
+            and ran["timing"]["frame"]["event"] == "load"
+            and {"origin": "http", "path": "/p0/frame.html?leg=" + leg} in hits)
+
+
+def completed_blank_frame(report, leg, target, plain):
+    # Only called for an otherwise complete timed page missing just the frame.
+    # A failed connection can also leave about:blank. Require the request log
+    # and positive controls, and keep the original count and timing intact.
+    if (report.get("variant") not in ("plist", "spi") or not target.startswith("http://localhost.:")
+            or len(plain) != 1):
+        return False
+    row = report["checks"][leg]
+    ran = row["ran"]
+    state = ran.get("frameStatus")
+    sample = row.get("sampleMs")
+    if not (type(sample) in (float, int) and 8000 <= sample < float("inf") and ran["observedMs"] >= 8000
+            and type(ran.get("settled")) is int and ran["settled"] == 5 and ran.get("frame") is False
+            and ran["timing"].get("frame", False) is None and ran.get("setupError", False) is None
+            and ran.get("parserTail") is True and ran.get("domReady") is True and ran.get("readyState") == "complete"
+            and isinstance(state, dict) and state.get("src") == target + "/p0/frame.html?leg=" + leg
+            and state.get("connected") is True and state.get("parentLoaded") is True
+            and state.get("documentURL") == "about:blank" and state.get("readyState") == "complete"
+            and type(state.get("entries")) is int and state["entries"] == 0):
+        return False
+    return (positive_frame(report, "control") and positive_frame(plain[0], "control")
+            and positive_frame(plain[0], leg))
+
+
+def check_frame_requests(report, found):
+    # A lost page report cannot erase a request. Only the plain variant
+    # replays a stalled HTTP control, after the secure measurements.
+    allowed = ["/p0/frame.html?leg=control"]
+    if report.get("variant") == "plain":
+        allowed.append("/p0/frame.html?leg=httpReplay")
+    for hit in entries(report.get("hits")):
+        path = hit.get("path")
+        if (isinstance(path, (str, type(u""))) and path.partition("?")[0] == "/p0/frame.html"
+                and path not in allowed):
+            found.fail("frame request outside the HTTP controls: %s" % path)
+
+
 def judge_p0(report, reports, found):
     checks = report["checks"]
     target = control_target(report)
@@ -801,12 +855,9 @@ def judge_p0(report, reports, found):
         if ran.get("target") != target:
             found.doubt("%s: the target differs from the HTTP control" % leg)
             continue
-        if ran.get("settled") != 6 or any(type(ran.get(part)) is not bool for part in P0_PARTS):
-            found.doubt("%s: unfinished checks" % leg)
-        pending = pending_resources(checks, leg)
-        if pending:
-            found.doubt("%s: pending %s" % (leg, ", ".join(pending)))
         loaded = p0_loaded(report, leg)
+        pending = pending_resources(checks, leg)
+        blank = False
         insecure = [part for part in P0_PARTS if part in loaded]
         if insecure:
             found.fail("%s: a secure page loaded %s over http" % (leg, ", ".join(insecure)))
@@ -830,7 +881,15 @@ def judge_p0(report, reports, found):
             if lacking:
                 found.doubt("%s: nothing shows that this page could load %s: plain did not" % (leg, ", ".join(lacking)))
             else:
-                found.number("%s: blocked all that plain loaded" % leg)
+                blank = pending == ["frame"] and completed_blank_frame(report, leg, target, plain)
+                if blank:
+                    found.number("%s: completed with a blank frame after five callbacks" % leg)
+                if not pending or blank or "requestLogComplete" not in report:
+                    found.number("%s: blocked all that plain loaded" % leg)
+        if (ran.get("settled") != 6 and not blank) or any(type(ran.get(part)) is not bool for part in P0_PARTS):
+            found.doubt("%s: unfinished checks" % leg)
+        if pending and not blank:
+            found.doubt("%s: pending %s" % (leg, ", ".join(pending)))
         others = [part for part in ("image", "loopback") if part in loaded]
         found.number("%s: http image or loopback script, which no limit covers: %s" % (leg, ", ".join(others) or "neither"))
 
@@ -989,6 +1048,8 @@ def judge(report, reports=()):
                 JUDGES[mode](checks, found)
         except (KeyError, TypeError, ValueError, IndexError, AttributeError) as error:
             found.doubt("its report could not be read: %r" % error)
+    if mode == "p0" and not found.failures:
+        check_frame_requests(report, found)
     kind, words = found.verdict()
     return "MEASURED" if mode == "rate" and kind == "PASS" else kind, words
 

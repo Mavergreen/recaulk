@@ -191,6 +191,22 @@ def json_lines(lines):
     return found
 
 
+def request_log(lines):
+    """A partial record invalidates silence, but keep every observed request."""
+    hits, complete = [], True
+    for raw in lines:
+        try:
+            hit = json.loads(raw.decode("ascii"))
+        except ValueError:
+            complete = False
+            continue
+        if not raw.endswith(b"\n") or not verify_panes.valid_hit(hit):
+            complete = False
+        if isinstance(hit, dict) and isinstance(hit.get("path"), type(u"")):
+            hits.append(hit)
+    return hits, complete
+
+
 def read_report(path):
     """What a probe wrote, complete or not: its checks, its status and its reason."""
     checks, status, reason = {}, None, None
@@ -260,9 +276,9 @@ def run_one(mode, variant, limit, state, origins, apps):
     report = {"mode": mode, "variant": variant, "status": status, "reason": reason, "checks": checks,
               "seconds": round(time.time() - began, 1)}
     if mode == "p0" and os.path.exists(hits):
-        with open(hits) as log:
+        with open(hits, "rb") as log:
             log.seek(before)
-            report["hits"] = json_lines(log)
+            report["hits"], report["requestLogComplete"] = request_log(log)
     if os.path.exists(errors):
         with open(errors, "rb") as err:
             for text in err.read().decode("utf-8", "replace").splitlines()[-30:]:
