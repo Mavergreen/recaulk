@@ -20,8 +20,10 @@ try:
     from http.client import HTTPConnection, HTTPException
 except ImportError:
     from httplib import HTTPConnection, HTTPException
+import errno
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -55,9 +57,39 @@ AFTER = 11   # seconds run_one and say_crashes may wait once a probe has ended
 BEFORE = 45  # seconds the certificate and the two servers may take
 
 
+def write_line(text, timeout=5):
+    # Run 52322622488 lost part of P2b on EAGAIN. A buffered print can already
+    # have sent a prefix when it raises, so account for each raw write here.
+    data = (verify_panes.ascii_only(text) + "\n").encode("ascii")
+    fd = sys.stdout.fileno()
+    clock = getattr(time, "monotonic", time.time)
+    end = clock() + timeout
+    offset = 0
+    while offset < len(data):
+        try:
+            count = os.write(fd, data[offset:offset + 16384])
+        except OSError as error:
+            if error.errno not in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
+                raise
+            left = end - clock()
+            if left <= 0:
+                raise
+            try:
+                ready = select.select([], [fd], [], left)[1]
+            except select.error as wait_error:
+                if wait_error.args[0] != errno.EINTR:
+                    raise
+                continue
+            if not ready:
+                raise
+            continue
+        if not count:
+            raise IOError("pane log stopped accepting output")
+        offset += count
+
+
 def say(text):
-    print("panes: %s" % verify_panes.ascii_only(text))
-    sys.stdout.flush()
+    write_line("panes: %s" % text)
 
 
 def whole(runs):
@@ -295,8 +327,7 @@ def main(arguments):
                 report = run_one(mode, variant, limit, state, origins, apps)
             reports.append(report)
             for text in verify_panes.pieces(report) + verify_panes.lines_for(report, reports):
-                print(verify_panes.ascii_only(text))
-            sys.stdout.flush()
+                write_line(text)
             name = "%s:%s" % (mode, variant)
             say_crashes(crashes, known, name, 5 if (report["reason"] or "").startswith("crashed") else 0)
         # After every report, so even a late diagnostic hit is outside the
@@ -323,7 +354,7 @@ def main(arguments):
         shutil.rmtree(state, ignore_errors=True)
     say_crashes(crashes, known, "after the last")
     for text in verify_panes.summary(reports):
-        print(verify_panes.ascii_only(text))
+        write_line(text)
     say("took %d s" % (time.time() - began))
 
 
