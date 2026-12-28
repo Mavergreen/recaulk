@@ -560,7 +560,7 @@ function build(channel, env) {
     const window = windows.get(request.windowId);
     if (!window) return { action: 'deny' };
     const handler = window.webContents.windowOpenHandler;
-    const handlers = handlersNow(), hooks = {};
+    const hooks = {};
     try {
       let override = {};
       if (handler) {
@@ -572,9 +572,11 @@ function build(channel, env) {
         override = decision.overrideBrowserWindowOptions || {};
         hooks.setWindowOpenHandler = preferencesOf(override.webPreferences, ctx.storeOf).said;
       }
-      const answer = { action: 'allow', handlers, hooks };
-      if (request.child === true) {
-        answer.options = childOptions(override);
+      // Both the hook and its getters can change the app's handlers.
+      const options = request.child === true ? childOptions(override) : null;
+      const answer = { action: 'allow', handlers: handlersNow(), hooks };
+      if (options) {
+        answer.options = options;
         answer.childId = reserveWindowId();
       }
       return answer;

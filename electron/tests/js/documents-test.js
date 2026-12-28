@@ -654,6 +654,42 @@ const cases = {
     assert.deepStrictEqual(asked(), denied);
   },
 
+  async 'creation counts handlers after reading the window options'() {
+    const host = startAttributed(), { BrowserWindow, session } = host.electron;
+    new BrowserWindow({ get backgroundColor() {
+      session.defaultSession.setPermissionRequestHandler(() => {});
+      return 'test';
+    } });
+    assert.strictEqual(createdBy(host)[0].creation.handlers.permission, true);
+  },
+
+  async 'a popup reports handler changes made by the hook and its option getters'() {
+    const host = startAttributed(), { BrowserWindow, session } = host.electron;
+    const { id, webContents } = new BrowserWindow();
+    const ask = () => host.channel.handlers.get('window.openRequest')({ windowId: id, url: 'about:blank', child: true });
+    const listener = () => {};
+    for (const enabled of [true, false]) {
+      webContents.setWindowOpenHandler(() => {
+        if (enabled) webContents.on('will-navigate', listener);
+        else webContents.off('will-navigate', listener);
+        return { action: 'allow', overrideBrowserWindowOptions: {
+          get width() {
+            session.defaultSession.setPermissionRequestHandler(enabled ? listener : null);
+            return 400;
+          },
+        } };
+      });
+      assert.deepStrictEqual(ask().handlers, { navigation: enabled, permission: enabled, window_open: true });
+    }
+    webContents.setWindowOpenHandler(() => {
+      webContents.setWindowOpenHandler(null);
+      return { action: 'allow', overrideBrowserWindowOptions: { webPreferences: { sandbox: true } } };
+    });
+    const answer = ask();
+    assert.strictEqual(answer.handlers.window_open, false);
+    assert.strictEqual(answer.hooks.setWindowOpenHandler.explicit.sandbox, true);
+  },
+
   async 'only an allowed child reserves an id, carrying just window settings alongside the preference hook'() {
     const host = start(), { BrowserWindow } = host.electron;
     const { id, webContents } = new BrowserWindow();

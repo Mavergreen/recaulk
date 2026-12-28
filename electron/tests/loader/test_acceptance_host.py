@@ -284,6 +284,21 @@ class Host(unittest.TestCase):
                 self.assertEqual(len(self.made()), 2, self.said)
                 self.assertEqual(made, [created(t.A1), created(t.A2, "window-open")], self.said)
 
+    def test_popup_checks_the_override_even_when_the_hook_removes_itself(self):
+        handler = """
+          window.webContents.setWindowOpenHandler(() => {
+            window.webContents.setWindowOpenHandler(null);
+            return { action: 'allow', overrideBrowserWindowOptions: { webPreferences: %s } };
+          });
+        """
+        # grammar.md, Handlers. The handler flags are unconstrained here.
+        # A hook that ran still contributes its preference overrides.
+        for options in ("{}", "{ nodeIntegration: true }"):
+            lines = self.popup(handler % options, "open", recorded(POPUP))
+            self.assertEqual("browser http://unit.invalid/new" in self.calls, options == "{}", self.said)
+            if options != "{}":
+                self.assertEqual(lines[-1], refused("nodeIntegration", creation="window-open"), self.said)
+
     def test_what_a_window_open_handler_gives_is_checked(self):
         """The receipt's handlers are what the app had: one for windows that a page opens."""
         handler = "window.webContents.setWindowOpenHandler(() => ({ action: 'allow', overrideBrowserWindowOptions: { webPreferences: %s } }));"

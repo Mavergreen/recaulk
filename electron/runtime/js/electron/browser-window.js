@@ -476,8 +476,8 @@ function createBrowserWindow(ctx) {
       } else {
         const preferences = preferencesOf(options.webPreferences, ctx.storeOf);
         session = preferences.session;
-        const creation = { kind: this.isView ? as.kind : 'browser-window', handlers: handlersNow(), ...preferences.said };
         const wireOptions = serializeOptions(options);
+        const creation = { kind: this.isView ? as.kind : 'browser-window', handlers: handlersNow(), ...preferences.said };
         if (switches.debug)
           console.error('[main] window.create options: ' + JSON.stringify(wireOptions));
         try { made = askHost(ctx.channel, 'window.create', { windowId: this.id, creation, options: wireOptions }); }
