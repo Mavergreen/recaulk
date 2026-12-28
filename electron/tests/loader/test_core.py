@@ -14,7 +14,7 @@ import subprocess
 import unittest
 
 import run  # noqa: E402
-from test_acceptance import WINDOW, recorded  # noqa: E402
+from test_acceptance import A3, WINDOW, recorded  # noqa: E402
 
 PROGRAMS, NODE = os.environ["PROGRAMS"], os.environ["NODE"]
 WEBKIT = "/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info.plist"
@@ -230,6 +230,36 @@ class Core(run.Base):
         self.assertEqual(self.reports.get("pages"), ["first", "second"], self.said)
         self.assertEqual(self.reports.get("agents"), ["Session/first", "Session/second"], self.said)
         self.assertEqual(self.reports.get("remaining"), "first", self.said)
+
+    def test_embedder_observes_a_refused_webview_without_creating_a_guest(self):
+        self.write("preload.js", "// No guest preload")
+        self.write("index.html", """
+          <body><script>
+            window.result = new Promise(resolve => {
+              const tag = document.createElement('webview');
+              tag.addEventListener('error', () => resolve('error'));
+              tag.setAttribute('src', 'about:blank');
+              document.body.appendChild(tag);
+              setTimeout(() => resolve('silent'), 3000);
+            });
+          </script></body>
+        """)
+        self.write("main.js", APP % """
+          const path = require('path');
+          const win = new BrowserWindow({ show: false, webPreferences: {
+            webviewTag: true, preload: path.join(__dirname, 'preload.js')
+          } });
+          await win.loadFile(path.join(__dirname, 'index.html'));
+          report('attach', await win.webContents.executeJavaScript('window.result'));
+        """)
+        self.receipt = self.of(run.t.PASEO, recorded(cls=A3, webviewTag=True, preload="app.asar/preload.js"))
+        self.write_receipt()
+        self.assertEqual(self.start(), 0, self.said)
+        self.assertEqual(self.reports.get("attach"), "error", self.said)
+        self.assertEqual([x for x in self.written if x["kind"] == "configuration-created"],
+                         [{"kind": "configuration-created", "creation": "browser-window", "class": A3}])
+        self.assertEqual([x for x in self.written if x.get("entry") == "api:WebviewTag@renderer"],
+                         [{"kind": "entry-used", "entry": "api:WebviewTag@renderer", "status": "unverified"}])
 
     def test_a_window_whose_preload_and_page_talk_to_the_app(self):
         """The preload is the app's own text alone: WebKit1's renderer.js, which would come before it, is in no core."""

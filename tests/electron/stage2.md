@@ -313,7 +313,11 @@ reported Aqua WebKit 9625.2.8.11.9.3 and four PASS lines. The attachment
 case covered a parser insertion and a detached form with named controls,
 with the preference off and on. The stand-in engine received the complete
 accepted preferences in `sh tests/electron/acceptance-host.sh` (21 passed).
-Run C still needs to exercise this case in its disposable guest.
+With `sh tests/electron/core-build.sh` all 14 local core tests passed.
+An A3 fixture loaded through the test loader, Node and WebKit received
+the error and recorded one renderer entry and only the embedder creation.
+These tests use stand-ins for stores and external actions. Run C still
+needs to exercise the bridge case in its disposable guest.
 
 ### Child windows
 
