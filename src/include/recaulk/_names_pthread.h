@@ -6,6 +6,11 @@
 #ifndef __RECAULK_SOURCE__
 /* platform: the 10.9 and 11.3 SDKs both define these in sys/_types.h, and keep pthread_t in different headers */
 #include <sys/_types.h>
+/* The SDK attaches an asm label to this declaration. Leave the separate
+   noncancelable variant and its semantics to libSystem. */
+#if defined(__x86_64__) && !__DARWIN_NON_CANCELABLE
+#define pthread_cond_timedwait __recaulk_pthread_cond_timedwait
+#endif
 #ifdef __cplusplus
 extern "C" {
 #endif

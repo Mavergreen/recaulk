@@ -1,0 +1,1 @@
+On Mavericks, pthread_cond_timedwait now waits for a signal instead of timing out immediately for some very distant deadlines.

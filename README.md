@@ -668,6 +668,12 @@ own way to the directory rather than one libSystem's `posix_spawn` would silentl
 binary that imports one of these names from a system library has missed Recaulk's fix, usually through link order
 (an explicit `-lSystem` ahead of `librecaulk.a`). A product's conformance check can read the list to catch that.
 
+On 10.9.5, `pthread_cond_timedwait` can report an immediate timeout for a deadline 2^56 seconds away.
+Recaulk splits very distant waits into intervals of at most 2^30 seconds, keeping the original absolute deadline.
+A signal or other wakeup returns to the caller as usual. Only an intermediate timeout starts another wait.
+This covers the standard x86_64 entry point. The noncancelable variant and processes outside Recaulk are unchanged.
+See `tests/pthread-long-wait-test.sh`.
+
 `pthread_get_stacksize_np` gives the main thread the stack the kernel gave it, which 10.9 reports as 512 KiB: the
 `LC_MAIN` stacksize rounded up to a page when the program carries one (Apple ld's `-stack_size`), otherwise
 `RLIMIT_STACK`'s soft limit rounded up to a page. It replaces MacPorts' fix, which returned the soft limit as is;
