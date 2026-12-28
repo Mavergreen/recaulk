@@ -91,7 +91,7 @@ class Launcher(unittest.TestCase):
                          b'<key>BlockOrUpgradeMixedContent</key><true/></dict></dict></plist>')
         seen = []
         copies = set()
-        def start(bundle):
+        def start(bundle, limit=60):
             copies.add(bundle)
             with open(os.path.join(bundle, 'Contents', 'Info.plist'), 'rb') as source:
                 info = plistlib.load(source) if hasattr(plistlib, 'load') else plistlib.readPlist(source)
@@ -114,6 +114,7 @@ class Launcher(unittest.TestCase):
                         flag = info['AquaWebKitSDKAlignedBehaviors']['BlockOrUpgradeMixedContent']
                         self.assertIs(type(flag), bool)
                         name = 'valid' if flag else 'false-mixed-content'
+            self.assertEqual(limit, 60 if name == 'valid' else 15)
             seen.append(name)
             return sample()[name]
         self.assertEqual(final_loader.launches(app, start), sample())
@@ -121,8 +122,8 @@ class Launcher(unittest.TestCase):
         self.assertEqual(sorted(seen), sorted(sample()))
         self.assertTrue(os.path.isfile(os.path.join(data, 'receipt.json')))
 
-        def interrupted(bundle):
-            row = start(bundle)
+        def interrupted(bundle, limit):
+            row = start(bundle, limit)
             if seen[-1] == 'invalid':
                 raise IOError('setup failed')
             if seen[-1] == 'missing':
@@ -134,6 +135,6 @@ class Launcher(unittest.TestCase):
 
         with open(os.path.join(app, 'Contents', 'Info.plist'), 'wb') as target:
             target.write(b'<plist>')
-        got = final_loader.launches(app, lambda bundle: {'markers': ['began']})
+        got = final_loader.launches(app, lambda bundle, limit: {'markers': ['began']})
         self.assertEqual(final_loader.judge(got, 'bad-receipts'), 'FAIL')
         self.assertEqual(final_loader.judge(got, 'mixed-content-setting'), 'INCOMPLETE')

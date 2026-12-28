@@ -300,6 +300,20 @@ class TimeTest(unittest.TestCase):
         self.assertEqual(selection.BOUNDS["before-login"], self.number(r"NODE_PREPARE_BOUND:-(\d+)", "probes", "guest-prepare.sh"))
         self.assertEqual(selection.BOUNDS["session"], self.number(r'bound\.py" (\d+) sh', "probes", "guest-run.sh"))
 
+    def test_final_success_path_has_room_for_setup(self):
+        import final_loader
+        import run_final
+        # Both store sequences have seed, hold, clear and again. A
+        # successful peer runs entirely inside the holder's interval.
+        engine = self.number(
+            r"\n    alarm\((\d+)\);", "unit", "engine.m")
+        cells = self.number(r"end = time.time\(\) \+ (\d+)", "stage2", "final_fixtures.py")
+        launch = final_loader.LAUNCH_SECONDS
+        refusals = sum(map(len, final_loader.REFUSALS.values()))
+        used = (sum(run_final.LIMITS.values()) + launch + refusals * final_loader.REFUSAL_SECONDS
+                + 4 * (engine + launch) + 6 * launch + cells)
+        self.assertLessEqual(used + 120, selection.FINAL)
+
     def test_a_unit_program_may_use_every_limit_of_its_own(self):
         """guest-stage1.sh stops none before its cases' own alarms would, in each of run-unit.sh's runs of it."""
         limits = dict((name, int(seconds)) for name, seconds in re.findall(

@@ -30,6 +30,10 @@ def reviewed():
         return set(line.split()[0] for line in pins if line.strip())
 
 
+LAUNCH_SECONDS = 60
+# The four refusals exit in the loader, before starting Node. Their test
+# dialog writes to a file. A timeout is incomplete, never a refusal.
+REFUSAL_SECONDS = 15
 REFUSALS = {'bad-receipts': ('missing', 'invalid'),
             'mixed-content-setting': ('missing-behaviors', 'false-mixed-content')}
 BEHAVIORS = 'AquaWebKitSDKAlignedBehaviors'
@@ -111,7 +115,7 @@ def launches(template, start):
                     f.write('0' * 64 + '\n')
             elif name in REFUSALS['mixed-content-setting']:
                 change_setting(os.path.join(bundle, 'Contents', 'Info.plist'), name)
-            evidence[name] = start(bundle)
+            evidence[name] = start(bundle, LAUNCH_SECONDS if name == 'valid' else REFUSAL_SECONDS)
         except (IOError, OSError, ValueError) as error:
             print('launcher', name, error, file=sys.stderr)
         finally:
@@ -147,7 +151,7 @@ def install_runtime(home, source):
     os.symlink(PREFIX, os.path.join(runtime, 'prefixes'))
 
 
-def begin(bundle, stores=False, arguments=(), stdout=None, limit=60):
+def begin(bundle, stores=False, arguments=(), stdout=None, limit=LAUNCH_SECONDS):
     check_location()
     home = os.path.dirname(bundle)
     exe = os.path.join(bundle, 'Contents', 'MacOS', 'z')
@@ -168,15 +172,15 @@ def begin(bundle, stores=False, arguments=(), stdout=None, limit=60):
     return child, digest
 
 
-def invoke(bundle, stores=False, arguments=(), stdout=None, limit=60):
+def invoke(bundle, stores=False, arguments=(), stdout=None, limit=LAUNCH_SECONDS):
     child, digest = begin(bundle, stores, arguments, stdout, limit)
     return child.wait(), digest
 
 
-def start(bundle):
+def start(bundle, limit):
     home = os.path.dirname(bundle)
     install_runtime(home, 'recaulk-electron')
-    status, digest = invoke(bundle)
+    status, digest = invoke(bundle, limit=limit)
     dialog = os.path.join(home, 'dialog')
     markers = os.path.join(bundle, 'Contents', 'Resources', 'app.asar', 'markers')
     log = os.path.join(home, 'Library', 'Logs', 'dev.mavergreen.test.loader',
