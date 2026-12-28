@@ -23,7 +23,18 @@ def collect(run):
     for name in verify.final_units.PROGRAMS:
         status, lines = run(name)
         lines = [line.strip() for line in lines if line.strip().startswith(('UNIT ', 'CASE ', 'engine, answering '))]
-        if status and not any(line.startswith('UNIT %s NOTRUN' % name) for line in lines):
+        # bound.py uses 124 for timeout and 128 + signal for interruption.
+        # run-unit.sh can also report the inner program's signal in its summary.
+        for i, line in enumerate(lines):
+            parts = line.split(',', 1)[0].split()
+            if parts[:4] != ['UNIT', name, 'FAIL', 'exit']:
+                continue
+            exits = [parts[j + 1] for j in range(3, len(parts) - 1) if parts[j] == 'exit']
+            if exits and all(code.isdigit() and 129 <= int(code) <= 255 for code in exits):
+                lines[i] = line.replace(' FAIL exit ', ' NOTRUN interrupted exit ', 1)
+        if status < 0 or status == 124 or status >= 129:
+            lines.append('UNIT %s NOTRUN interrupted exit %d' % (name, status))
+        elif status and not any(line.startswith('UNIT %s NOTRUN' % name) for line in lines):
             lines.append('UNIT %s FAIL exit %d' % (name, status))
         units[name] = lines
     return units

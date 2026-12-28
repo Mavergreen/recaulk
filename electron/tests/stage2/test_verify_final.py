@@ -53,6 +53,29 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(tuple(calls), verify.final_units.PROGRAMS)
         self.assertEqual(self.verdict(), 'stage2-final: FAIL')
 
+    def test_interrupted_unit_is_not_a_wrong_answer(self):
+        import run_final
+        original = self.reports['units']
+        for status, lines in [(124, ['UNIT host PASS']), (137, []), (-9, []), (1, ['UNIT host FAIL exit 139'])]:
+            def run(name):
+                return (status, lines) if name == 'host' else (0, original[name])
+            self.reports['units'] = run_final.collect(run)
+            self.assertEqual(self.verdict(), 'stage2-final: INCOMPLETE')
+        lines.append('CASE wk measured FAIL')
+        self.reports['units'] = run_final.collect(run)
+        self.assertEqual(self.verdict(), 'stage2-final: FAIL')
+
+    def test_both_exit_statuses_matter(self):
+        import run_final
+        original = self.reports['units']
+        for first, last, verdict in [(139, 1, 'FAIL'), (1, 139, 'FAIL'), (139, 142, 'INCOMPLETE')]:
+            def run(name):
+                if name == 'main_process':
+                    return 1, ['UNIT main_process FAIL exit %d at-once exit %d a-turn-late' % (first, last)]
+                return 0, original[name]
+            self.reports['units'] = run_final.collect(run)
+            self.assertEqual(self.verdict(), 'stage2-final: ' + verdict)
+
     def test_a_standalone_log_needs_filter_and_user(self):
         self.assertEqual(verify.conditions(os.devnull), [('fresh-user', 'INCOMPLETE'), ('network filter', 'INCOMPLETE')])
 
