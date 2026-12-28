@@ -310,7 +310,7 @@ the frame counts as evidence of enforcement.
 
 Local measurements used Aqua WebKit 9625.2.8.11.9.3, nonpersistent
 stores, a fresh view per page and temporary Python servers listening on
-`127.0.0.1`. The guest result for the new name is UNVERIFIED.
+`127.0.0.1`. The guest comparison follows below.
 
 ```sh
 for py in /usr/bin/python2.7 python3
@@ -380,9 +380,44 @@ Replaying the same samples with the local diagnostic driver gave
 python3 -B "$L/measure.py" "$L/loop-aeqrq7cz"
 ```
 
-This comparison covers the page evidence only. The guest verdict,
-the spi variant and the cause of the older stalls remain UNVERIFIED.
-Enforcement stays off.
+This comparison covers the local page evidence only. The cause of
+the older stalls remains UNVERIFIED.
+
+### P0 guest comparison with dotted localhost
+
+[Run 52398222534](https://github.com/Mavergreen/recaulk/actions/runs/52398222534)
+used `a04f08f`. Replay at that commit with
+
+```sh
+gh api --allow-escape-sequences repos/Mavergreen/recaulk/actions/jobs/162092623645/logs > dotted.log
+python3 -B electron/tests/probes/judge.py dotted.log
+grep -E 'localhost[.] addresses|ELECTRON-PANE-VERDICT p0:' dotted.log
+```
+
+The judge reported `p0: plain=FAIL plist=PASS spi=PASS`. It exited 1
+for the separate overlay failure. P2b lost the release after a held
+press and P4 sent tab traversal to the wrong view. P3 was inconclusive.
+
+On Aqua WebKit 9625.2.8.11.9.3, the resolver returned all three loopback
+addresses in 0.001 s. All three controls at `http://localhost.:52037`
+reported `http: false`, loaded six resources and recorded six requests.
+Both HTTPS pages reported `https: true`. Reading the P0 records with
+`verify_panes.joined` gave these counts and page observation times.
+
+| Variant | HTTPS source | Callbacks | Successful loads | Resource requests | Observed ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| plain | served | 6 | 6 | 6 | 555 |
+| plain | simulated | 6 | 6 | 6 | 541 |
+| plist | served | 5 | 0 | 0 | 8154 |
+| plist | simulated | 5 | 0 | 0 | 8335 |
+| spi | served | 5 | 0 | 0 | 8231 |
+| spi | simulated | 5 | 0 | 0 | 8332 |
+
+The four blank frames met the completion rule. All three request
+logs were intact. The plist variant set only
+`AquaWebKitSDKAlignedBehaviors.BlockOrUpgradeMixedContent` to true.
+This establishes the behavior for the probe. The converted runtime
+still needs separate acceptance evidence.
 
 ### Facts
 
