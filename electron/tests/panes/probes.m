@@ -145,7 +145,9 @@ static void p0(void) {
     NSString *beside = [NSString stringWithUTF8String:getenv("PANE_PAGES") ? getenv("PANE_PAGES") : "."];
     NSString *html = [NSString stringWithContentsOfFile:[beside stringByAppendingPathComponent:@"p0/page.html"]
                                                encoding:NSUTF8StringEncoding error:NULL];
-    for (NSString *leg in @[@"control", @"served", @"simulated"]) {
+    // In 52339404059 only the first page (HTTP) had no callbacks. Exchange
+    // the two served pages, keeping their URLs, stores and time budgets.
+    for (NSString *leg in @[@"served", @"control", @"simulated"]) {
         PlainLoader *loader = [PlainLoader new];
         NSString *origin = [leg isEqual:@"control"] ? httpOrigin : [leg isEqual:@"served"] ? httpsOrigin
                                                                                           : @"https://pane-probe.invalid";

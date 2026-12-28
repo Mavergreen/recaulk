@@ -9,11 +9,15 @@ const vm = require('vm');
 const html = fs.readFileSync(path.join(__dirname, 'pages/p0/page.html'), 'utf8');
 const source = html.split('<script>')[1].split('</script>')[0];
 const origin = 'http://p0.recaulk.test:1234';
-async function exercise(failed) {
-  let now = 5003, xhr;
+async function exercise(failed, interrupt) {
+  let now = 5003, xhr, tick;
   const elements = [], window = {addEventListener() {}};
   const document = {
-    createElement: () => ({addEventListener() {}}),
+    readyState: 'loading',
+    createElement: name => {
+      if (interrupt === name) throw Error('stopped');
+      return {addEventListener() {}};
+    },
     body: {appendChild: e => elements.push(e)},
   };
   class Request {
@@ -21,13 +25,39 @@ async function exercise(failed) {
     open() { if (failed) throw Error('open'); }
     send() {}
   }
-  vm.runInNewContext(source, {
+  const run = () => vm.runInNewContext(source, {
+    setTimeout: fn => { tick = fn; },
     document, window, performance: {now: () => now},
     location: {origin, search: '?http=' + origin + '&loop=http://127.0.0.1:4321&leg=control'},
     XMLHttpRequest: Request,
     fetch: () => failed ? Promise.reject(Error('fetch')) : Promise.resolve({text: () => 'p0 data'}),
   });
+  if (interrupt) {
+    assert.throws(run, /stopped/);
+    assert.deepStrictEqual(Array.from(window.p0.launched), interrupt === 'script' ? [] : ['script']);
+    const evidence = JSON.parse(JSON.stringify(window.p0));
+    assert.strictEqual(evidence.settled, 0);
+    assert.deepStrictEqual(evidence.setupError, {
+      operation: interrupt === 'script' ? 'script' : 'frame', name: 'Error', message: 'stopped',
+    });
+    return;
+  }
+  run();
   const seen = window.p0;
+  if (failed) {
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(seen.setupError)),
+      {operation: 'xhr.open', name: 'Error', message: 'open'});
+  } else assert.strictEqual(seen.setupError, null);
+  const launches = ['script', 'frame', 'loopback', 'image', 'fetch'];
+  if (!failed) launches.push('xhr');
+  assert.deepStrictEqual(Array.from(seen.launched), launches);
+  assert.strictEqual(seen.turnMs, null);
+  document.readyState = 'interactive';
+  now += 1;
+  tick();
+  assert.strictEqual(seen.turnMs, 1);
+  assert.strictEqual(JSON.parse(JSON.stringify(seen)).readyState, 'interactive');
+  now -= 1;
   assert.strictEqual(seen.startedMs, 5003);
   now += 10;
   const [script, frame, loopback, image] = elements;
@@ -57,7 +87,10 @@ async function exercise(failed) {
   assert.strictEqual(seen.timing.image.ms, 4010);
   assert.strictEqual(JSON.parse(JSON.stringify(seen)).observedMs, 4010);
 }
-exercise(false).then(() => exercise(true)).then(() => console.log('P0 timing OK')).catch(error => {
+exercise(false).then(() => exercise(true))
+  .then(() => exercise(false, 'script'))
+  .then(() => exercise(false, 'iframe'))
+  .then(() => console.log('P0 timing OK')).catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

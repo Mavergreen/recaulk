@@ -436,6 +436,14 @@ class ServersTest(unittest.TestCase):
 
 
 class PageTest(unittest.TestCase):
+    def test_served_page_precedes_the_insecure_control(self):
+        # Compare with 52339404059, which tried the insecure control first.
+        with open(os.path.join(HERE, "probes.m")) as source:
+            probe = source.read().split("static void p0(void) {", 1)[1].split("paneFinish(@\"ok\"", 1)[0]
+        self.assertIn('for (NSString *leg in @[@"served", @"control", @"simulated"])', probe)
+        self.assertIn('[leg isEqual:@"control"] ? 11000 : 8000', probe)
+        self.assertIn('[leg isEqual:@"served"] ? httpsOrigin', probe)
+
     def test_p0_timing(self):
         if NODE is None and not os.environ.get("CI"):
             self.skipTest("no node")
