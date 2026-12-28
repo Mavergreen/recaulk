@@ -75,7 +75,11 @@ always() {   # always VERIFY DIR
 }
 # spec: build/electron-core.sh --ship -- nothing else in build/ or a workflow may make the core for an app to use
 shippers() {   # shippers FILE...: prints each call of it that lets a case wait
-  grep -n 'electron-core[.]sh' "$@" /dev/null | grep -v '^[^:]*:[0-9]*: *#' | grep -v 'electron-core[.]sh"* --ship ' | sed 's/^/ships a core whose cases may wait: /'
+  # The acceptance fixture uses synthetic content in a temporary directory.
+  # Match its entire invocation so another call on the same line stays visible.
+  grep -n 'electron-core[.]sh' "$@" /dev/null | grep -v '^[^:]*:[0-9]*: *#' |
+    grep -vE '^build/electron-final-app[.]sh:[0-9]+: *sh build/electron-core[.]sh --test "[$]work/test" "[$]work/programs" [0-9]+[.][0-9]+ "[$]D/deps"$' |
+    grep -v 'electron-core[.]sh"* --ship ' | sed 's/^/ships a core whose cases may wait: /'
 }
 LANE=electron/tests/baseline/guest-stage1.sh
 VERIFY=electron/tests/probes/verify.py
@@ -146,6 +150,19 @@ printf 'sh build/electron-core.sh "$OUT" "$V"\n' > "$D/ships"
 [ -n "$(shippers "$D/ships")" ] || bad "a script may ship a core whose cases wait"
 printf '# electron-core.sh is not called here\nsh "$R/build/electron-core.sh" --ship "$OUT" "$V"\n' > "$D/ships"
 [ -z "$(shippers "$D/ships")" ] || bad "--ship isn't seen"
+
+# Only Run C builds a test core inside build/. A normal core from that
+# script, or a test core from a shipping script, must still be caught.
+mkdir "$D/build"
+fixture='  sh build/electron-core.sh --test "$work/test" "$work/programs" 20261226.1 "$D/deps"'
+printf '%s\n' "$fixture" > "$D/build/electron-final-app.sh"
+cp "$D/build/electron-final-app.sh" "$D/build/ships.sh"
+[ -z "$(cd "$D" && shippers build/electron-final-app.sh)" ] || bad "Run C's test core counted as a shipment"
+[ -n "$(cd "$D" && shippers build/ships.sh)" ] || bad "a shipping script may take Run C's test core"
+for line in 'sh build/electron-core.sh "$OUT" "$V"' "$fixture; sh build/electron-core.sh prod 1"; do
+  printf '%s\n' "$line" > "$D/build/electron-final-app.sh"
+  [ -n "$(cd "$D" && shippers build/electron-final-app.sh)" ] || bad "a shipping call was missed in Run C"
+done
 
 [ "$fail" = 0 ] && echo "engine-cases OK"
 exit $fail
