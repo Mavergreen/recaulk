@@ -651,7 +651,7 @@ inEveryOrder('insertCSS before the document has an element waits for it, in turn
   const source = `${ALL} window.keys = ['a{}', 'b{}', 'c{}'].map((css) => e.webFrame.insertCSS(css)); e.webFrame.removeInsertedCSS(keys[1]); e.contextBridge.exposeInMainWorld('api', { n: 1 });`;
   const view = new View({ order, noRoot: true, preloads: [{ path: '/p', source }] });
   assert.strictEqual(view.page('api.n'), 1, 'the rest of the preload ran');
-  for (const call of [...view.observers]) call();   // a doctype comes first, and is no element
+  for (const call of [...view.observers.keys()]) call();   // a doctype comes first, and is no element
   assert.strictEqual(view.observers.size, 1);
   assert.deepStrictEqual(view.logs, []);
   view.addRoot();
@@ -1014,6 +1014,49 @@ test('a preload\'s error reaches the console, and its source is named by its pat
 });
 
 // --- Our own helpers
+
+test('only an enabled embedder reports an inert webview and signals failure on its element', () => {
+  for (const webviewTag of [false, true]) {
+    const view = new View({ order: ['private'], webviewTag });
+    view.page(`
+      var errors = 0;
+      function guest() {
+        const el = document.createElement('webview');
+        el.setAttribute('src', 'https://example.invalid/private');
+        el.addEventListener('error', () => errors++);
+        return el;
+      }
+      const box = document.createElement('div');
+      box.insertBefore(guest(), null);
+    `);
+    assert.strictEqual(view.of('webview-unavailable').length, 0);
+    view.page('document.documentElement.insertBefore(box, null); document.documentElement.insertBefore(guest(), null)');
+    for (const fire of view.worlds.private.timers.splice(0)) fire();
+    assert.strictEqual(view.page('errors'), webviewTag ? 2 : 0);
+    view.page('box.remove(); document.documentElement.insertBefore(box, null)');
+    for (const fire of view.worlds.private.timers.splice(0)) fire();
+    assert.strictEqual(view.page('errors'), webviewTag ? 3 : 0);
+    const reports = view.messages.filter(({ m }) => m.k === 'webview-unavailable');
+    assert.strictEqual(reports.length, webviewTag ? 1 : 0);
+    if (webviewTag) {
+      assert.strictEqual(reports[0].world, 'private');
+      assert.deepStrictEqual(Object.keys(reports[0].m).sort(), ['k', 't']);
+      assert.ok(view.logs.some(({ kind, text }) => kind === 'error' && text.includes('<webview>')));
+    }
+    assert.ok(!JSON.stringify(view.logs).includes('example.invalid'));
+  }
+});
+
+test('a container with shadowed DOM properties cannot hide a nested webview', () => {
+  const view = new View({ order: ['private'], webviewTag: true });
+  view.worlds.private.run(`
+    const form = document.createElement('form');
+    form.insertBefore(document.createElement('webview'), null);
+    Object.defineProperties(form, { nodeType: { value: {} }, querySelectorAll: { value: {} } });
+    document.documentElement.insertBefore(form, null);
+  `);
+  assert.strictEqual(view.of('webview-unavailable').length, 1);
+});
 
 test('the private world beats and tells when the page is heard, and only that', () => {
   const view = new View({ order: ['private'] });

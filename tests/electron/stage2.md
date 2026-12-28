@@ -298,6 +298,23 @@ Guest execution remains UNVERIFIED. The insecure-content check needs
 a working HTTPS control. The current session implementation ignores
 setCertificateVerifyProc. P0 also remains inconclusive.
 
+### A3 embedder
+
+A window accepted with `webviewTag: true` still cannot create a guest.
+The private world checks HTML `<webview>` elements inserted into the main
+document. It logs an error, dispatches an `error` event on the element
+and reports the attempt without its attributes. The engine records
+`api:WebviewTag@renderer` once per setup. A later insertion can signal
+another error. Shadow trees and subframes are outside this check.
+
+On the development Mac, with a temporary home and no window,
+`wk_bridge 0 DIR tokens_and_worlds joined_text webview_attach_refused private_world_beats`
+reported Aqua WebKit 9625.2.8.11.9.3 and four PASS lines. The attachment
+case covered a parser insertion and a detached form with named controls,
+with the preference off and on. The stand-in engine received the complete
+accepted preferences in `sh tests/electron/acceptance-host.sh` (21 passed).
+Run C still needs to exercise this case in its disposable guest.
+
 ### Child windows
 
 The WK host asks the main process for a decision and reserves a window

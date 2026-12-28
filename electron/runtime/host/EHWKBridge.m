@@ -328,6 +328,7 @@ static NSDictionary *rulesOf(NSString *kind) {
         @"preload-error": @{@"world": kPreload, @"by": @"post"}, @"unavailable": @{@"world": kPreload, @"by": @"post"},
         @"zoom": @{@"world": kPreload, @"by": @"either"}, @"sync": @{@"world": kPreload, @"by": @"prompt"},
         @"beat": @{@"world": kPrivate, @"by": @"post"}, @"audio": @{@"world": kPrivate, @"by": @"post"},
+        @"webview-unavailable": @{@"world": kPrivate, @"by": @"post"},
         @"parsed": @{@"world": kPrivate, @"by": @"post"}} retain];
     return [kind isKindOfClass:[NSString class]] ? rules[kind] : nil;
 }
@@ -341,7 +342,7 @@ static NSDictionary *rulesOf(NSString *kind) {
     NSMutableArray *_dead;           // @[token, origin], of the documents before those
     NSMutableArray *_held;
 }
-@synthesize moreArguments = _moreArguments, fileBlobs = _fileBlobs, preloadWorld = _preloadWorld, privateWorld = _privateWorld, message = _message;
+@synthesize webviewTag = _webviewTag, moreArguments = _moreArguments, fileBlobs = _fileBlobs, preloadWorld = _preloadWorld, privateWorld = _privateWorld, message = _message;
 
 - (id)initWithSetup:(EHWKSetup *)setup viewId:(NSInteger)viewId {
     if (!(self = [super init])) return nil;
@@ -384,7 +385,7 @@ static NSDictionary *rulesOf(NSString *kind) {
         if ([_setup systemVersion]) argument[@"systemVersion"] = [_setup systemVersion];
         [scripts addObject:[self script:[_setup textForWorld:kPreload argument:argument] world:_preloadWorld]];
     }
-    [scripts addObject:[self script:[_setup textForWorld:kPrivate argument:@{@"secret": _secrets[kPrivate], @"viewId": @(_viewId)}] world:_privateWorld]];
+    [scripts addObject:[self script:[_setup textForWorld:kPrivate argument:@{@"secret": _secrets[kPrivate], @"viewId": @(_viewId), @"webviewTag": @(_webviewTag)}] world:_privateWorld]];
     return scripts;
 }
 

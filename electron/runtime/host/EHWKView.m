@@ -330,6 +330,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     NSUInteger _limits;             // of the time to leave; only the last one counts
     BOOL _stayed;                   // since the last start of a load, one was prevented by the page's beforeunload
     double _zoomFactor;
+    BOOL _webviewTag;
     NSArray *_moreArguments;        // webPreferences.additionalArguments
 }
 @synthesize delegate = _delegate, viewId = _viewId, closed = _closed, preloadScripts = _preloadScripts, userAgent = _userAgent;
@@ -352,6 +353,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     _retired = [[NSMutableArray alloc] init];
     _moves = [[NSMutableArray alloc] init];
     _zoomFactor = [EHWKZoomOf([configuration webPreferences]) ?: @1 doubleValue];
+    _webviewTag = [[configuration webPreferences][@"webviewTag"] isEqual:@YES];
     _moreArguments = [EHWKArgumentsOf([configuration webPreferences]) copy];
     _link = [[EHWKLink alloc] init];
     [_link setView:self];
@@ -400,6 +402,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     _schemes = [[[_store schemes] addTo:configuration] retain];
     [[configuration preferences] setJavaScriptCanOpenWindowsAutomatically:YES];
     _bridge = [[EHWKBridge alloc] initWithSetup:_setup viewId:_viewId];
+    [_bridge setWebviewTag:_webviewTag];
     [_bridge setMoreArguments:_moreArguments];
     [_bridge setFileBlobs:_fileBlobs];
     _controller = [[configuration userContentController] retain];
@@ -1440,6 +1443,10 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
         NSNumber *factor = EHWKCloneValue(message[@"a"]);
         if ([factor isKindOfClass:[NSNumber class]] && [factor doubleValue] > 0 && isfinite([factor doubleValue]))
             [self setZoomFactor:[factor doubleValue]];
+        return;
+    }
+    if ([kind isEqual:@"webview-unavailable"]) {
+        if (_webviewTag) [_setup noteEntry:@"api:WebviewTag@renderer"];
         return;
     }
     if ([kind isEqual:@"unavailable"]) {

@@ -246,8 +246,8 @@ static void tokens_and_worlds(void) {
     NSString *itsPreload = claim(bridge, preload, appFrame()), *itsPrivate = claim(bridge, private, appFrame());
     NSString *others = claim(other, preload, appFrame());
     NSArray *posted = @[@"send", @"sync-unanswered", @"invoke", @"to-host", @"preload-error", @"unavailable", @"zoom"], *asked = @[@"sync", @"zoom"];
-    for (NSString *kind in [posted arrayByAddingObjectsFromArray:@[@"sync", @"claim", @"beat", @"audio", @"made-up", @""]]) {
-        BOOL mayPost = [posted containsObject:kind], mayAsk = [asked containsObject:kind], mine = [@[@"beat", @"audio"] containsObject:kind];
+    for (NSString *kind in [posted arrayByAddingObjectsFromArray:@[@"sync", @"claim", @"beat", @"audio", @"webview-unavailable", @"made-up", @""]]) {
+        BOOL mayPost = [posted containsObject:kind], mayAsk = [asked containsObject:kind], mine = [@[@"beat", @"audio", @"webview-unavailable"] containsObject:kind];
         CHECK(!!say(bridge, itsPreload, kind, preload, appFrame()) == mayPost, @"%@, posted", kind);
         CHECK(!!say(bridge, itsPreload, kind, nil, appFrame()) == mayAsk, @"%@, asked", kind);
         CHECK(!!say(bridge, itsPrivate, kind, private, appFrame()) == mine, @"%@, posted by the private world", kind);
@@ -1590,6 +1590,31 @@ static void unavailable_is_noted_once(void) {
     CHECK([observed(@"entry-used") isEqual:(@[@{@"entry": @"api:webFrame.setName@preload"}, @{@"entry": @"api:crashReporter.addExtraParameter@preload"}])], @"%@", gObserved);
 }
 
+static void webview_attach_refused(void) {
+    Ears *host = ears();
+    for (int i = 0; i < 2; i++) {
+        EHViewConfiguration *config = [[[EHViewConfiguration alloc] init] autorelease];
+        [config setViewId:i + 1];
+        [config setFrame:NSMakeRect(0, 0, 300, 200)];
+        [config setDelegate:host];
+        [config setWebPreferences:@{@"webviewTag": (i ? @YES : @NO)}];
+        id<EHEngineView> view = [gEngine createViewWithConfiguration:config];
+        CHECK(view);
+        if (!view) continue;
+        load(host, view, @"embedder", @"<body><script>window.errors=0;document.addEventListener('error',e=>{if(e.target.localName==='webview')errors++},true)</script>"
+             @"<webview></webview><script>const form=document.createElement('form');"
+             @"form.innerHTML='<input name=nodeType><input name=querySelectorAll><webview></webview>';document.body.appendChild(form)</script></body>");
+        if (i) {
+            CHECK(waitFor(^BOOL { return [observed(@"entry-used") count] == 1; }), @"%@", gObserved);
+            CHECK([observed(@"entry-used") isEqual:(@[@{@"entry": @"api:WebviewTag@renderer"}])], @"%@", gObserved);
+        } else CHECK(![observed(@"entry-used") count]);
+        CHECK([value(view, @"typeof document.querySelector('webview').loadURL") isEqual:@"undefined"]);
+        NSString *expected = i ? @"2" : @"0";
+        CHECK(waitFor(^BOOL { return [value(view, @"String(window.errors)") isEqual:expected]; }));
+        [view close];
+    }
+}
+
 static void private_world_beats(void) {
     Ears *host = ears();
     id<EHEngineView> view = viewFor(host, 1, nil);   // without a preload too
@@ -1697,7 +1722,7 @@ static const EHCase kCases[] = {
     CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(app_decides_if_it_stays), CASE(app_hears_first_of_the_page), CASE(app_answers_too_late), CASE(app_is_asked_once_for_all_frames), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
     CASE(page_may_stay_open), CASE(page_may_refuse_to_go), CASE(frame_may_refuse_to_go), CASE(leaves_when_asked), CASE(stuck_page_still_leaves), CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
     CASE(evaluate_values), CASE(evaluate_under_a_policy), CASE(file_page_shows_files), CASE(file_page_fetches_a_file), CASE(joined_text), CASE(what_a_preload_is_told),
-    CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted), CASE(closed_views),
+    CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(webview_attach_refused), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted), CASE(closed_views),
 };
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 

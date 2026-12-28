@@ -48,6 +48,7 @@
   "failing_preload",
   "zoom_messages",
   "unavailable_is_noted_once",
+  "webview_attach_refused",
   "private_world_beats",
   "css_before_a_doctype",
   "pasted_files_are_noted",

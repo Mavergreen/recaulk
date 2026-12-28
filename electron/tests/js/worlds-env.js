@@ -80,6 +80,16 @@ function DOM(host, hasHandler) {
   }
   class HTMLDocument extends Document {}
   class Element extends Node {
+    get localName() { return impl(this, isNode).tag; }
+    get namespaceURI() { return 'http://www.w3.org/1999/xhtml'; }
+    querySelectorAll(name) {
+      const found = [];
+      for (let n = this.firstChild; n; n = n.nextSibling) {
+        if (n.localName === name) found.push(n);
+        found.push(...n.querySelectorAll(name));
+      }
+      return found;
+    }
     getAttribute(n) { return host.attribute(impl(this, isNode), `${n}`); }
     setAttribute(n, v) { host.setAttribute(impl(this, isNode), `${n}`, `${v}`); }
     removeAttribute(n) { host.removeAttribute(impl(this, isNode), `${n}`); }
@@ -122,8 +132,8 @@ function DOM(host, hasHandler) {
   }
   class MutationObserver {
     #call;
-    constructor(fn) { this.#call = () => fn([], this); }
-    observe(node, { childList }) { if (childList && impl(node) === host.documentImpl) host.observe(this.#call); }
+    constructor(fn) { this.#call = (node) => fn([{ addedNodes: [wrap(node)] }], this); }
+    observe(node, { childList, subtree }) { if (childList && impl(node) === host.documentImpl) host.observe(this.#call, subtree); }
     disconnect() { host.unobserve(this.#call); }
   }
   class TextEncoder { encode(s) { return Uint8Array.from(host.utf8(String(s))); } }
@@ -181,7 +191,7 @@ class View {
     this.windowImpl = target('Window', {});
     this.documentImpl = target('HTMLDocument', { nodeType: 9, named: new Map(), parent: this.windowImpl, children: [] });
     this.root = null;
-    this.observers = new Set();
+    this.observers = new Map();
     if (!this.options.noRoot) this.addRoot();
     this.zoom = 1;
     this.worlds = {};
@@ -193,7 +203,7 @@ class View {
   // The parser makes the document's element, and tells who watches the document for it.
   addRoot(tell = true) {
     this.root = { kind: 'Element', nodeType: 1, listeners: [], attributes: new Map(), children: [], text: '', parent: this.documentImpl };
-    if (tell) for (const call of [...this.observers]) call();
+    if (tell) for (const call of [...this.observers.keys()]) call(this.root);
   }
 
   makeWorld(world) {
@@ -204,9 +214,9 @@ class View {
       windowImpl: this.windowImpl, documentImpl: this.documentImpl, report: (e) => { let m; try { m = `${e && e.message || e}`; } catch { m = 'unprintable'; } this.reported.push(m); },
       named: (k) => this.documentImpl.named.get(k),
       attribute: (i, n) => (i.attributes.has(n) ? i.attributes.get(n) : null), setAttribute: (i, n, v) => { i.attributes.set(n, v); }, removeAttribute: (i, n) => { i.attributes.delete(n); },
-      element: (tag) => ({ kind: /^(audio|video)$/.test(tag) ? 'HTMLMediaElement' : tag === 'style' ? 'HTMLStyleElement' : 'Element', nodeType: 1, children: [], text: '', listeners: [], parent: null,
+      element: (tag) => ({ tag, kind: /^(audio|video)$/.test(tag) ? 'HTMLMediaElement' : tag === 'style' ? 'HTMLStyleElement' : 'Element', nodeType: 1, children: [], text: '', listeners: [], parent: null,
         attributes: new Map(), paused: true, ended: false, muted: false, volume: 1 }),
-      root: () => this.root, observe: (call) => { this.observers.add(call); }, unobserve: (call) => { this.observers.delete(call); },
+      root: () => this.root, observe: (call, subtree) => { this.observers.set(call, subtree); }, unobserve: (call) => { this.observers.delete(call); },
       unlink: (i) => { if (i.parent) i.parent.children = i.parent.children.filter((c) => c !== i); i.parent = null; },
       insert(into, i, next) {
         this.unlink(i);
@@ -214,6 +224,9 @@ class View {
         if (at < 0) throw new Error('NotFoundError');
         into.children.splice(at, 0, i);
         i.parent = into;
+        let root = into;
+        while (root && root !== view.documentImpl) root = root.parent;
+        if (root) for (const [call, subtree] of [...view.observers]) if (subtree) call(i);
       },
       styled: (i) => i.parent !== null && !this.options.noInlineStyle,
       event: (kind, type, init, impl) => ({ kind, type, trusted: false, target: null, at: null, path: [],
@@ -265,7 +278,7 @@ class View {
       page: { nonce },
       preload: { secret: this.secrets.preload, nonce, viewId, surface, versions: { electron: version, node: '24.6.0' },
         argv: ['/App/Helper', '--flag'], env: { HOME: '/Users/x' }, systemVersion: this.options.systemVersion, preloads },
-      private: { secret: this.secrets.private, viewId },
+      private: { secret: this.secrets.private, viewId, webviewTag: this.options.webviewTag },
     };
     for (const world of order) {
       // In a page that has replaced everything a second run may fail, which WebKit reports and passes over.

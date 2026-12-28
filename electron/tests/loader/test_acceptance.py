@@ -575,6 +575,11 @@ class Acceptance(unittest.TestCase):
 
     # -- what the engine noted
 
+    def test_unattached_webview_is_a_renderer_entry_and_no_creation(self):
+        self.begin()
+        self.ask("note", kind="entry-used", fields={"entry": "api:WebviewTag@renderer"})
+        self.assertEqual(self.lines(), [{"kind": "entry-used", "entry": "api:WebviewTag@renderer", "status": "unverified"}])
+
     def test_what_the_engine_noted_is_written(self):
         """An entry comes from the app's own world, so it may be any word; and each kind has its own fields."""
         self.begin()

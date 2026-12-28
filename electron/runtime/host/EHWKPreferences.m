@@ -16,7 +16,7 @@ static const Row kRows[] = {
     {"nodeIntegrationInWorker", "false", "false", ""},
     {"sandbox", "true", "true", ""},
     {"webSecurity", "true", "true", ""},
-    {"webviewTag", "true false", "false", "a <webview> shows nothing yet"},
+    {"webviewTag", "true false", "false", "a <webview> reports an error and loads no guest"},
     // The host's: it gives the store and the scripts themselves, and the engine compares the store with the name
     {"partition", "string null", "string null", ""},
     {"preload", "string null", "string null", ""},
@@ -111,7 +111,7 @@ uint32_t EHWKProgramSDK(void) {
     return 0;
 }
 
-// spec: classes.json -- what every class states, but for webviewTag, which has no effect
+// spec: classes.json -- what every class states, except webviewTag, which only enables reporting of failed attachments
 static NSString *const kStated = @"allowRunningInsecureContent contextIsolation nodeIntegration nodeIntegrationInSubFrames nodeIntegrationInWorker sandbox webSecurity";
 
 NSString *EHWKRefusal(NSDictionary *preferences, uint32_t sdk, BOOL stated) {

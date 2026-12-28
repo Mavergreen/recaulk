@@ -31,6 +31,7 @@ NSString *EHWKSiteOf(NSString *address);       // without what comes after the h
 @interface EHWKBridge : NSObject               // one for each WKWebView
 - (id)initWithSetup:(EHWKSetup *)setup viewId:(NSInteger)viewId;
 @property (readonly) WKContentWorld *preloadWorld, *privateWorld;
+@property BOOL webviewTag;
 @property (copy) NSArray *moreArguments;       // what follows the setup's argv in process.argv: strings
 @property (retain) NSArray *fileBlobs;         // the blob: addresses, without a fragment, that a document with the origin file:// may have
 - (NSArray *)userScriptsForPreloads:(NSArray *)preloads;         // WKUserScript, for EHPreloadScripts

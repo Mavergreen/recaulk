@@ -62,6 +62,13 @@ static void serve(NSString *call) {
     if ([words count] < 4 || ![words[2] isEqual:@"loadURL:"] || ![words[3] hasPrefix:@"test:"]) return;
     NSInteger viewId = [words[1] integerValue];
     StandInView *page = (StandInView *)[[gApp windowWithId:viewId] page];
+    if ([words[3] isEqual:@"test:preferences"]) {
+        NSDictionary *accepted = [[[gApp windowWithId:viewId] accepted] preferences];
+        NSData *data = [NSJSONSerialization dataWithJSONObject:@[accepted, [page webPreferences]] options:0 error:NULL];
+        NSString *json = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
+        [gCalls addObject:[@"preferences " stringByAppendingString:json]];
+        return;
+    }
     if ([words[3] isEqual:@"test:preloads"]) {
         NSRegularExpression *marks = [NSRegularExpression regularExpressionWithPattern:@"MARK-[a-z]+" options:0 error:NULL];
         for (EHPreloadScript *each in [page preloadScripts])

@@ -90,6 +90,21 @@ class Host(unittest.TestCase):
         self.assertEqual(lines, [created(t.A1, k) for k in KINDS], self.said)
         self.assertEqual(len(self.made()), 3)
 
+    def test_the_engine_gets_the_accepted_embedder_preferences(self):
+        lines = self.run_app("""
+          const win = new BrowserWindow(page({ webviewTag: true, zoomFactor: 1.25 }));
+          win.loadURL('test:preferences').catch(() => {});
+          await wait(300);
+        """, recorded(cls=t.A3, webviewTag=True))
+        self.assertEqual(lines, [created(t.A3)], self.said)
+        pairs = [json.loads(c[len("preferences "):]) for c in self.calls if c.startswith("preferences ")]
+        self.assertEqual(len(pairs), 1, self.said)
+        accepted, engine = pairs[0]
+        self.assertIs(accepted["webviewTag"], True)
+        self.assertIs(accepted["sandbox"], True)
+        self.assertEqual(accepted["zoomFactor"], 1.25)
+        self.assertEqual(json.dumps(engine, sort_keys=True), json.dumps(accepted, sort_keys=True))
+
     def test_each_kind_is_refused(self):
         lines = self.run_app("""
           const off = () => page({ webSecurity: false });
