@@ -8,6 +8,7 @@ const codec = require('../codec');
 const compat = require('../compat');
 const switches = require('../switches');
 const { askUse } = require('./ask-host');
+const { isText } = require('./carry');
 const { preferencesOf } = require('./creation');
 const { asUncaught } = require('./listeners');
 const { createApp } = require('./app');
@@ -277,7 +278,7 @@ function build(channel, env) {
 
   const app = createApp(ctx);
   ctx.app = app;
-  const { BrowserWindow, BrowserView, WebContentsView, windows, handlersNow } = createBrowserWindow(ctx);
+  const { BrowserWindow, BrowserView, WebContentsView, windows, handlersNow, reserveWindowId, adoptChild } = createBrowserWindow(ctx);
   ctx.windows = windows;
 
   // --- downloads ---
@@ -532,39 +533,66 @@ function build(channel, env) {
   // window-open handler gets its say. hooks: what each of the app's gave for the new window's page, which the host may refuse.
   // spec: Electron v28.3.3 and v44.12.2, lib/browser/api/web-contents.ts _callWindowOpenHandler, read -- what allows nothing, and
   //       its words for that
-  const whyNoWindow = (decision) => {
+  const whyNoWindow = (decision, action) => {
     const mustBe = 'The window open handler response must be an object';
     if (typeof decision !== 'object') return `${mustBe}, but was instead of type '${typeof decision}'.`;
     if (decision === null) return `${mustBe}, but was instead null.`;
-    return ['allow', 'deny'].includes(decision.action) ? null : `${mustBe} with an 'action' property of 'allow' or 'deny'.`;
+    return ['allow', 'deny'].includes(action) ? null : `${mustBe} with an 'action' property of 'allow' or 'deny'.`;
   };
   // The engine doesn't tell it, and an app may read its fields: an empty address is what a page that sends none has
   const referrerOf = () => ({ url: '', policy: 'strict-origin-when-cross-origin' });
   // spec: Chromium 120.0.6099.291, create_window.cc GetWindowFeaturesFromString, read -- any feature but noopener and noreferrer makes a
   //       popup, unless the page asks for every bar, or for popup=0. The engine tells of sizes, places, menubar and resizable only, so
   //       those two, and `popup` alone, are taken for the other.
-  const asksForPopup = ({ features = {} }) => Object.keys(features).length > 0;
+  const openDetails = ({ url, frameName = '', viaLink = false, features = {} }) => ({
+    url, frameName: /^_blank$/i.test(frameName) ? '' : frameName,
+    disposition: !viaLink && Object.keys(features).length > 0 ? 'new-window' : 'foreground-tab', referrer: referrerOf(),
+  });
+  function childOptions({ show, width, height, title }) {
+    const options = {};
+    if (typeof show === 'boolean') options.show = show;
+    if (Number.isSafeInteger(width) && width > 0) options.width = width;
+    if (Number.isSafeInteger(height) && height > 0) options.height = height;
+    if (isText(title)) options.title = title;
+    return options;
+  }
   channel.handle('window.openRequest', (request) => {
-    const { windowId, url, frameName = '', viaLink = false } = request;
-    const window = windows.get(windowId);
+    const window = windows.get(request.windowId);
     if (!window) return { action: 'deny' };
     const handler = window.webContents.windowOpenHandler;
-    const handlers = handlersNow();
-    if (!handler) return { action: 'allow', handlers, hooks: {} };
+    const handlers = handlersNow(), hooks = {};
     try {
-      const decision = handler({
-        url, frameName: /^_blank$/i.test(frameName) ? '' : frameName, features: '',
-        disposition: !viaLink && asksForPopup(request) ? 'new-window' : 'foreground-tab', referrer: referrerOf(request),
-      });
-      const why = whyNoWindow(decision);
-      if (why) console.error(why);
-      if (why || decision.action === 'deny') return { action: 'deny' };
-      const { webPreferences } = decision.overrideBrowserWindowOptions || {};
-      return { action: 'allow', handlers, hooks: { setWindowOpenHandler: preferencesOf(webPreferences, ctx.storeOf).said } };
+      let override = {};
+      if (handler) {
+        const decision = handler({ ...openDetails(request), features: '' });
+        const action = decision && typeof decision === 'object' && decision.action;
+        const why = whyNoWindow(decision, action);
+        if (why) console.error(why);
+        if (why || action === 'deny') return { action: 'deny' };
+        override = decision.overrideBrowserWindowOptions || {};
+        hooks.setWindowOpenHandler = preferencesOf(override.webPreferences, ctx.storeOf).said;
+      }
+      const answer = { action: 'allow', handlers, hooks };
+      if (request.child === true) {
+        answer.options = childOptions(override);
+        answer.childId = reserveWindowId();
+      }
+      return answer;
     } catch (err) {
       asUncaught(err);
       return { action: 'deny' };
     }
+  });
+
+  channel.on('event:window.childCreated', (made) => {
+    if (windows.has(made.windowId)) return;
+    const opener = windows.get(made.openerId);
+    if (!opener) {
+      channel.post('window.destroy', { windowId: made.windowId });
+      return;
+    }
+    const child = adoptChild(made);
+    opener.webContents.emit('did-create-window', child, { ...openDetails(made), options: made.options });
   });
 
   // --- ipcMain ---

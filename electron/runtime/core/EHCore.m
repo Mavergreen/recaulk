@@ -97,6 +97,7 @@ __attribute__((visibility("default"))) int EHCoreMain(int argc, char **argv, cha
         if (!engine) return refuse(start, NULL, "Recaulk's Electron runtime", reasonOf(error));
 
         app = [[EHApp alloc] initWithEngine:engine];        // for as long as the process runs, as is what follows
+        [app setCreatesChildren:YES];
         [app setResourcePath:resources];
         [app setUserAgent:userAgent(package, electron, chrome)];
         [app setWillStart:^NSString *(BOOL snapshot) {

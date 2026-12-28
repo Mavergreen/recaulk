@@ -67,6 +67,7 @@ function createBrowserWindow(ctx) {
     return subframes.get(frameId);
   }
   let nextWindowId = 1;
+  const reserveWindowId = () => nextWindowId++;
   let nextInsertedCSSKey = 1;
   // Whether this engine tells of a parsed document (EHEngine.h viewDOMDidLoad:). Only its first one shows that it does.
   let tellsOfParsing = false;
@@ -430,11 +431,15 @@ function createBrowserWindow(ctx) {
   // What is made of a BrowserWindow without being one. An app has neither of these objects, so it can't give another kind.
   const browserView = { kind: 'browser-view' }, webContentsView = { kind: 'web-contents-view' };
 
+  // Only a confirmation from the host supplies an already created window.
+  const confirmed = Symbol('childCreated');
+  const adoptChild = (made) => new BrowserWindow({ ...made.options, webPreferences: made.preferences }, confirmed, made);
+
   class BrowserWindow extends EventEmitter {
-    constructor(options = {}, as) {
+    constructor(options = {}, as, child) {
       super();
       this.setMaxListeners(0);
-      this.id = nextWindowId++;
+      this.id = as === confirmed ? child.windowId : reserveWindowId();
       this.options = options;
       this.destroyed = false;
       this.loadFinished = false;
@@ -464,17 +469,22 @@ function createBrowserWindow(ctx) {
         width: options.width || 800,
         height: options.height || 600,
       };
-      const { said, session } = preferencesOf(options.webPreferences, ctx.storeOf);
       this.isView = as === browserView || as === webContentsView;
-      const creation = { kind: this.isView ? as.kind : 'browser-window', handlers: handlersNow(), ...said };
-      const wireOptions = serializeOptions(options);
-      if (switches.debug)
-        console.error('[main] window.create options: ' + JSON.stringify(wireOptions));
-      let made;
-      try { made = askHost(ctx.channel, 'window.create', { windowId: this.id, creation, options: wireOptions }); }
-      catch (error) {
-        ctx.channel.post('window.destroy', { windowId: this.id });     // one that was made after all, if its answer was late
-        throw error;
+      let made, session;
+      if (as === confirmed) {
+        made = child;
+      } else {
+        const preferences = preferencesOf(options.webPreferences, ctx.storeOf);
+        session = preferences.session;
+        const creation = { kind: this.isView ? as.kind : 'browser-window', handlers: handlersNow(), ...preferences.said };
+        const wireOptions = serializeOptions(options);
+        if (switches.debug)
+          console.error('[main] window.create options: ' + JSON.stringify(wireOptions));
+        try { made = askHost(ctx.channel, 'window.create', { windowId: this.id, creation, options: wireOptions }); }
+        catch (error) {
+          ctx.channel.post('window.destroy', { windowId: this.id });     // one that was made after all, if its answer was late
+          throw error;
+        }
       }
       this.webContents = new WebContents(this, session, made.partition === 'persist:' ? '' : made.partition || '');
       ctx.applySessionSettings(this.webContents);
@@ -1247,7 +1257,7 @@ function createBrowserWindow(ctx) {
   traceMethods(BrowserWindow.prototype, 'BrowserWindow');
   traceMethods(WebContents.prototype, 'webContents');
 
-  return { BrowserWindow, BrowserView, WebContentsView, windows, handlersNow };
+  return { BrowserWindow, BrowserView, WebContentsView, windows, handlersNow, reserveWindowId, adoptChild };
 }
 
 module.exports = { createBrowserWindow };

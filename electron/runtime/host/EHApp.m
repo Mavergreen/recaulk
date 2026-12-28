@@ -445,11 +445,17 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     [self quits:YES];
 }
 
+static BOOL sameChildPartition(id wanted, NSString *partition) {
+    if ([wanted isEqual:partition] || ([wanted isEqual:@"persist:"] && ![partition length])) return YES;
+    NSLog(@"[host] window-open refused: partition differs from the opener's");
+    return NO;
+}
+
 // Its preferences are worked out from its opener's and from what each hook of the app's gave (EHAccept.h `opener`). No answer
 // allows nothing.
-- (BOOL)window:(EHWindow *)window mayOpen:(EHOpenRequest *)request answer:(id)answer {
+- (id<EHEngineView>)window:(EHWindow *)window open:(EHOpenRequest *)request answer:(id)answer {
     static NSString *const kind = @"window-open";
-    if (![answer isKindOfClass:[NSDictionary class]] || ![answer[@"action"] isEqual:@"allow"]) return NO;
+    if (![answer isKindOfClass:[NSDictionary class]] || ![answer[@"action"] isEqual:@"allow"]) return nil;
     NSString *why = nil;
     NSDictionary *said = [answer[@"hooks"] isKindOfClass:[NSDictionary class]] ? answer[@"hooks"] : @{};
     NSMutableDictionary *hooks = [NSMutableDictionary dictionary];
@@ -462,8 +468,52 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     id<EHAccepted> accepted = why ? nil : [self accept:@{@"kind": kind, @"handlers": answer[@"handlers"] ?: @{}, @"explicit": @{},
         @"store": [NSNull null], @"preload": [NSNull null], @"decided": @[], @"opener": @{@"creation": [window accepted],
         @"features": [request features] ?: @{}, @"hooks": hooks, @"link": [request viaLink] ? @YES : @NO}} why:&why];
-    if (!accepted) NSLog(@"[host] window %ld: its page opens no window: %@", (long)[window windowId], why);
-    return accepted != nil;
+    if (!accepted) {
+        NSLog(@"[host] window %ld: its page opens no window: %@", (long)[window windowId], why);
+        return nil;
+    }
+    if (!_createsChildren) {
+        // Preserve the external-browser behavior of the legacy test host.
+        [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:[request url]]];
+        return nil;
+    }
+
+    // A hook's partition can disappear when the opener's preferences are inherited.
+    // Check both the request and its effective store before sharing a configuration.
+    NSString *partition = [window partition];
+    for (NSDictionary *given in [hooks allValues]) {
+        for (id wanted in @[given[@"store"], given[@"explicit"][@"partition"] ?: [NSNull null]]) {
+            if (wanted == [NSNull null]) continue;
+            if (!sameChildPartition(wanted, partition)) return nil;
+        }
+    }
+    NSDictionary *preferences = [accepted preferences];
+    if (!sameChildPartition(preferences[@"partition"], partition)) return nil;
+    NSNumber *number = answer[@"childId"];
+    if (![number isKindOfClass:[NSNumber class]] || CFGetTypeID((CFTypeRef)number) == CFBooleanGetTypeID() ||
+        [number integerValue] <= 0 || ![number isEqual:@([number integerValue])] || _windows[number]) return nil;
+    NSDictionary *options = answer[@"options"];
+    if (![options isKindOfClass:[NSDictionary class]]) return nil;
+    for (NSString *key in options) {
+        if ([key isEqual:@"title"]) {
+            if (![options[key] isKindOfClass:[NSString class]]) return nil;
+        } else if ([@[@"width", @"height", @"show"] containsObject:key]) {
+            if (![options[key] isKindOfClass:[NSNumber class]]) return nil;
+        } else return nil;
+    }
+    NSString *own = nil;
+    NSArray *scripts = [self preloadsFor:partition accepted:accepted own:&own];
+    EHWindow *child = [[[EHWindow alloc] initWithId:[number integerValue] options:options preferences:preferences
+        userAgent:_userAgent mainProcess:_mainProcess engine:_engine openRequest:request preloads:scripts] autorelease];
+    if (!child) return nil;
+    [child setAccepted:accepted];
+    [child setOwnPreload:own];
+    _windows[number] = child;
+    [_acceptor creationWasMade:accepted];
+    [_mainProcess emit:@"window.childCreated" payload:@{@"windowId": number, @"openerId": @([window windowId]),
+        @"partition": partition, @"preferences": preferences, @"options": options, @"url": [request url], @"frameName": [request frameName] ?: @"",
+        @"viaLink": @([request viaLink]), @"features": [request features] ?: @{}}];
+    return [child page];
 }
 
 - (void)windowNameIsUnknown {
@@ -2594,26 +2644,26 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 
 // Our own script, its session's preloads, and the one that it was accepted with. As that has it, the path is relative; an absolute
 // one is only EHTestAcceptor's.
-- (void)givePreloadsTo:(EHWindow *)window {
+- (NSArray *)preloadsFor:(NSString *)partition accepted:(id<EHAccepted>)accepted own:(NSString **)text {
     NSMutableArray *sources = [NSMutableArray array], *scripts = [NSMutableArray array];
     if (_rendererRuntimeSource) [sources addObject:_rendererRuntimeSource];
-    for (NSDictionary *script in _sessionPreloads[[window partition]]) {
+    for (NSDictionary *script in _sessionPreloads[partition]) {
         // Asked again before each read: what is at the path may be another file than when the app gave it
         NSError *error = nil;
         if ([_acceptor acceptSessionPreload:script[@"path"] type:script[@"type"] error:&error])
             [sources addObject:[self preloadSourceAt:script[@"path"]]];
-        else NSLog(@"[host] window %ld: a session's preload script isn't run: %@", (long)[window windowId], [error localizedDescription]);
+        else NSLog(@"[host] a session's preload script isn't run: %@", [error localizedDescription]);
     }
-    NSString *own = [[window accepted] preferences][@"preload"];
+    NSString *own = [accepted preferences][@"preload"];
     if ([own isKindOfClass:[NSString class]] && [own length]) {
         NSString *path = [own hasPrefix:@"/"] ? own : [_resourcePath stringByAppendingPathComponent:own];
         // The first time it has just been accepted. By the next, the path may lead to another file, or to none
-        if (![window ownPreload] || [[self payloadPathOf:path] isEqual:own]) [window setOwnPreload:[self preloadSourceAt:path]];
+        if (!*text || [[self payloadPathOf:path] isEqual:own]) *text = [self preloadSourceAt:path];
         else {
-            NSLog(@"[host] window %ld: its preload script isn't the accepted file any more, so it isn't read again", (long)[window windowId]);
+            NSLog(@"[host] the preload script changed and cannot be read again");
             [_acceptor preloadHasChanged:path];
         }
-        [sources addObject:[window ownPreload]];
+        [sources addObject:*text];
     }
     for (NSString *source in sources) {
         if (![source length]) continue;
@@ -2622,6 +2672,13 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
         [preload setWorld:EHWorldPreload];
         [scripts addObject:preload];
     }
+    return scripts;
+}
+
+- (void)givePreloadsTo:(EHWindow *)window {
+    NSString *own = [window ownPreload];
+    NSArray *scripts = [self preloadsFor:[window partition] accepted:[window accepted] own:&own];
+    [window setOwnPreload:own];
     [[window page] setPreloadScripts:scripts];
 }
 

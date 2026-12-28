@@ -234,3 +234,18 @@ is UNVERIFIED. This exception leaves Keychain isolation unverified.
 Guest execution remains UNVERIFIED. The insecure-content check needs
 a working HTTPS control. The current session implementation ignores
 setCertificateVerifyProc. P0 also remains inconclusive.
+
+### Child windows
+
+The WK host asks the main process for a decision and reserves a window
+ID on approval. The host checks the receipt, the opener and both the
+requested and effective partitions before creating a view. The engine
+gets its original open request with the session scripts followed by the
+window preload. Only a successful creation announces a child to the
+main process. The child uses the accepted preferences and joins the
+window registry without a second creation request.
+
+The supported popup option overrides are show, width, height and title.
+Web preferences are checked separately. The WebKit1 test host retains
+its external-browser path. Actual WebKit child navigation, opener
+visibility and the first preload message remain UNVERIFIED in Run C.

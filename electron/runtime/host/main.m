@@ -95,6 +95,7 @@ int main(int argc, const char *argv[]) {
             return 1;
         }
         EHApp *delegate = [[EHApp alloc] initWithEngine:engine];
+        [delegate setCreatesChildren:[engineName isEqual:@"wk"]];
         [delegate setResourcePath:resourcePath];
         [delegate setUserAgent:defaultUserAgent];      // and the shim gets the same below
         // There is no receipt here to compare with

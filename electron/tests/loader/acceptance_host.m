@@ -147,6 +147,7 @@ int main(int argc, char **argv) {
         [gEngine setMakesNone:getenv("ENGINE_MAKES_NONE") != NULL];
         atexit(sayCalls);
         gApp = [[EHApp alloc] initWithEngine:gEngine];
+        [gApp setCreatesChildren:getenv("ENGINE_CHILDREN") != NULL];
         [gApp setResourcePath:@(argv[3])];
         [gApp setRendererRuntimeSource:@""];
         [gApp setAcceptor:acceptorFor(@(argv[6]), argv[3], argv[5])];

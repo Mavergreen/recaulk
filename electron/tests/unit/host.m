@@ -1353,6 +1353,74 @@ static void link_with_a_target(void) {
     open_requested_as(YES, @"mine");
     EXPECT(@"app asked window.openRequest {features: {}, frameName: \"mine\", url: \"http://unit.invalid/new\", viaLink: true, windowId: 5} within 5 s");
 }
+// A native child is accepted just once and the app learns its id before the engine receives it.
+static void child_view(void) {
+    StandInAcceptor *acceptor = [[[StandInAcceptor alloc] init] autorelease];
+    [gApp setAcceptor:acceptor];
+    [acceptor setEffective:@{@"partition": @""}];
+    command(@"window.create", @{@"windowId": @7, @"options": options(), @"creation": creation(@{})});
+    EHWindow *opener = [gApp windowWithId:7];
+    id<EHEngineView> page = [opener page];
+    [gApp setCreatesChildren:YES];
+    EHOpenRequest *request = [EHOpenRequest requestWithURL:@"http://unit.invalid/child" frameName:@"name"
+        features:nil viaLink:NO opener:nil];
+    __block NSDictionary *hooks = @{};
+    __block NSNumber *childId = @8;
+    [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) {
+        CHECK([payload[@"child"] isEqual:@YES]);
+        return @{@"action": @"allow", @"handlers": creation(@{})[@"handlers"], @"hooks": hooks,
+                 @"childId": childId, @"options": @{@"show": @NO}};
+    }];
+    for (NSDictionary *given in @[@{@"explicit": @{@"partition": @"other"}}, @{@"explicit": @{}, @"store": @"other"}]) {
+        hooks = @{@"setWindowOpenHandler": given};
+        CHECK(![opener view:page openRequested:request]);
+        CHECK(![gApp windowWithId:8]);
+    }
+    hooks = @{};
+    [acceptor setEffective:@{@"partition": @"other"}];
+    CHECK(![opener view:page openRequested:request]);
+    [acceptor setEffective:@{@"partition": @""}];
+    childId = @7;
+    CHECK(![opener view:page openRequested:request]);
+    CHECK([gApp windowWithId:7] == opener);
+    childId = @8;
+    [gEngine setMakesNone:YES];
+    CHECK(![opener view:page openRequested:request]);
+    CHECK(![gApp windowWithId:8]);
+    [gEngine setMakesNone:NO];
+    [gApp setResourcePath:gHome];
+    payloadFile(@"present.js", @"beforeChild()");
+    NSString *session = payloadFile(@"shared.js", @"beforeWindow()");
+    command(@"session.setPreloads", @{@"scripts": @[@{@"path": session, @"type": @"frame"}]});
+    [acceptor setEffective:@{@"partition": @"", @"preload": @"app/present.js"}];
+    CHECK([[gCalls description] rangeOfString:@"childCreated"].location == NSNotFound);
+    [gCalls removeAllObjects];
+    id child = [opener view:page openRequested:request];
+    CHECK(child && child == [[gApp windowWithId:8] page]);
+    CHECK([[gApp windowWithId:8] accepted] != nil);
+    CHECK([gCalls containsObject:@"engine child request"]);
+    CHECK([gCalls containsObject:@"engine initial child preload beforeChild()"]);
+    CHECK([gCalls indexOfObject:@"engine initial child preload beforeWindow()"] <
+          [gCalls indexOfObject:@"engine initial child preload beforeChild()"]);
+    CHECK([[[gApp windowWithId:8] ownPreload] isEqual:@"beforeChild()"]);
+    CHECK([gCalls containsObject:@"made {partition: \"\", preload: \"app/present.js\"}"]);
+    CHECK([[gCalls lastObject] hasPrefix:@"app told window.childCreated "], @"%@", gCalls);
+    CHECK([[gCalls lastObject] rangeOfString:@"openerId: 7"].location != NSNotFound);
+    CHECK([[gCalls lastObject] rangeOfString:@"preferences: {partition:"].location != NSNotFound);
+    CHECK([[gCalls lastObject] rangeOfString:@"windowId: 8"].location != NSNotFound);
+    CHECK([[gCalls description] rangeOfString:@"browser http"].location == NSNotFound);
+    [gCalls removeAllObjects];
+    [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) {
+        command(@"window.destroy", @{@"windowId": @7});
+        return @{@"action": @"allow", @"handlers": creation(@{})[@"handlers"], @"hooks": @{},
+                 @"childId": @9, @"options": @{@"show": @NO}};
+    }];
+    CHECK(![opener view:page openRequested:request]);
+    CHECK(![gApp windowWithId:7] && ![gApp windowWithId:9]);
+    CHECK([[gCalls description] rangeOfString:@"childCreated"].location == NSNotFound);
+    [gCalls removeAllObjects];
+}
+
 static void window_open(void) {
     window_or_link(NO);
     [gProcess setAnswer:nil];
@@ -1705,7 +1773,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(clear_auth_cache), CASE(cookie_set), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_with_a_status), CASE(dom_ready), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
     CASE(window_as_accepted), CASE(window_not_accepted), CASE(uses), CASE(refused_switch), CASE(may_start), CASE(may_not_start), CASE(preload_form), CASE(session_preloads), CASE(utility_process), CASE(value_that_cannot_be_carried), CASE(preload_in_the_payload),
     CASE(view_that_the_engine_does_not_make),
-    CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(window_open_without_a_name), CASE(window_open_refused_by_the_host), CASE(window_open_as_accepted), CASE(attachment),
+    CASE(context_menu), CASE(confirm_answer), CASE(link_with_a_target), CASE(window_open), CASE(child_view), CASE(window_open_without_a_name), CASE(window_open_refused_by_the_host), CASE(window_open_as_accepted), CASE(attachment),
     CASE(response_after_destroy), CASE(page_asks_permission), CASE(requests_of_a_session), CASE(released_without_teardown), CASE(ground_beside_a_held_page),
     CASE(stand_in_ends_each_load), CASE(load_numbers), CASE(outside_answers), CASE(menu_roles), CASE(stays_closed_or_hidden), CASE(page_wants_to_close), CASE(close_lets_the_page_leave), CASE(page_may_keep_its_window), CASE(page_would_stay), CASE(button_only_tells_the_app), CASE(quit_asks_the_app), CASE(quit_of_the_app), CASE(files_entering),
     CASE(forced_to_show), CASE(shown_once), CASE(closed_once),

@@ -239,6 +239,36 @@ class Host(unittest.TestCase):
             self.assertEqual("that isn't known here: setWindowOpenHandler" in self.said, how == "open", self.said)
             self.assertEqual(lines[-1]["creation"], "window-open")
 
+    def test_child_registration_with_a_receipt(self):
+        child = dict(recorded(POPUP), handlers=dict(POPUP["handlers"], window_open=t.receipts.record(True)))
+        before = 0
+        for partition in ("", "other"):
+            lines = self.run_app("""
+              const opener = new BrowserWindow(page());
+              const contents = opener.webContents;
+              contents.setWindowOpenHandler(() => ({ action: 'allow', overrideBrowserWindowOptions:
+                { show: false, webPreferences: { partition: %s } } }));
+              contents.once('did-create-window', (win, details) => {
+                report('child', [win.id, BrowserWindow.fromId(win.id) === win,
+                                 win.webContents.session === contents.session, details.url]);
+              });
+              opener.loadURL('test:open').catch(() => {});
+              await wait(500);
+            """ % json.dumps(partition), recorded(), child, env={"ENGINE_CHILDREN": "1"})
+            self.assertNotIn("browser http://unit.invalid/new", self.calls, self.said)
+            # The observation log appends to the first launch's in this home.
+            made = [line for line in lines[before:] if line["kind"] == "configuration-created"]
+            before = len(lines)
+            if partition:
+                self.assertIn("window-open refused: partition", self.said)
+                self.assertNotIn("child", self.reports, self.said)
+                self.assertEqual(len(self.made()), 1, self.said)
+                self.assertEqual(len(made), 1, self.said)
+            else:
+                self.assertEqual(self.reports.get("child"), [2, True, True, "http://unit.invalid/new"], self.said)
+                self.assertEqual(len(self.made()), 2, self.said)
+                self.assertEqual(made, [created(t.A1), created(t.A2, "window-open")], self.said)
+
     def test_what_a_window_open_handler_gives_is_checked(self):
         """The receipt's handlers are what the app had: one for windows that a page opens."""
         handler = "window.webContents.setWindowOpenHandler(() => ({ action: 'allow', overrideBrowserWindowOptions: { webPreferences: %s } }));"

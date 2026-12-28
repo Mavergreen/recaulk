@@ -13,6 +13,7 @@
 @property (retain) id<EHMainProcess> mainProcess;
 // What says whether the app may create or use something. nil: it may not, whatever it is.
 @property (retain) id<EHAcceptor> acceptor;
+@property BOOL createsChildren;                    // the selected engine can make a view for an open request
 @property (copy) NSString *resourcePath;            // the payload's parent
 // Both are WebKit1's, whose pages have no world for a preload: a script that comes before all others, and what each of the app's is
 // made into. nil: the engine gets the app's as they are.
@@ -30,8 +31,8 @@
 - (EHWindow *)windowWithId:(NSInteger)windowId;
 // Closes the window and its page, and forgets both.
 - (void)closeWindow:(EHWindow *)window;
-// Whether the page of WINDOW may have the window that it asks for, by what the app answered to window.openRequest.
-- (BOOL)window:(EHWindow *)window mayOpen:(EHOpenRequest *)request answer:(id)answer;
+// The accepted child, if the engine supplied a configuration and the app allowed it.
+- (id<EHEngineView>)window:(EHWindow *)window open:(EHOpenRequest *)request answer:(id)answer;
 // A page called window.open, and the engine wasn't told whether it named the window. The app gets "" for it, as if it hadn't.
 - (void)windowNameIsUnknown;
 // The page that is drawn in this very view; nil if none is.

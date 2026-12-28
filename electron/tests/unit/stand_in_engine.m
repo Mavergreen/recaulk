@@ -314,6 +314,10 @@ static void whenDue(BOOL late, void (^act)(void)) { if (late) nextTurn(act); els
 - (void)setLate:(BOOL)late { _late = late; [_store setLate:late]; }
 - (id<EHEngineView>)createViewWithConfiguration:(EHViewConfiguration *)configuration {
     NOTE(@"engine createView: %ld", (long)[configuration viewId]);
+    if ([configuration openRequest]) {
+        NOTE(@"engine child request");
+        for (EHPreloadScript *script in [configuration preloadScripts]) NOTE(@"engine initial child preload %@", [script source]);
+    }
     if (_makesNone) return nil;
     [_lastView release];
     _lastView = [[StandInView alloc] initWithConfiguration:configuration calls:_calls late:_late];

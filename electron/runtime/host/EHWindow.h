@@ -20,6 +20,9 @@
 // make the page
 - (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options preferences:(NSDictionary *)preferences
        userAgent:(NSString *)userAgent mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine;
+- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options preferences:(NSDictionary *)preferences
+       userAgent:(NSString *)userAgent mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine
+     openRequest:(EHOpenRequest *)request preloads:(NSArray *)preloads;
 // Whether the page covers the title bar strip.
 - (BOOL)hidesTitleBar;
 // Shows the window, over other apps' too. From then on a load that ends doesn't: it may be minimized, or hidden with its app.

@@ -123,6 +123,13 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 - (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options preferences:(NSDictionary *)preferences
        userAgent:(NSString *)userAgent mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine {
+    return [self initWithId:windowId options:options preferences:preferences userAgent:userAgent mainProcess:mainProcess
+                     engine:engine openRequest:nil preloads:nil];
+}
+
+- (id)initWithId:(NSInteger)windowId options:(NSDictionary *)options preferences:(NSDictionary *)preferences
+       userAgent:(NSString *)userAgent mainProcess:(id<EHMainProcess>)mainProcess engine:(id<EHEngine>)engine
+     openRequest:(EHOpenRequest *)request preloads:(NSArray *)preloads {
     if (!(self = [super init])) return nil;
     NSString *partition = preferences[@"partition"];
     id<EHEngineDataStore> store = [engine dataStoreForPartition:[partition length] ? partition : nil];
@@ -177,6 +184,8 @@ static BOOL EHReflowsDuringLiveResize(void) {
     [configuration setViewId:windowId];
     [configuration setFrame:NSMakeRect(0, 0, width, height)];
     [configuration setDataStore:store];
+    [configuration setOpenRequest:request];
+    [configuration setPreloadScripts:preloads];
     [configuration setWebPreferences:preferences];
     [configuration setReportsDragRegions:_hidesTitleBar];
     [configuration setDelegate:self];
@@ -424,17 +433,18 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
     decision(attachment || !canShow ? EHPolicyDownload : EHPolicyAllow);
 }
 
-// window.open and target=_blank, which are both the app's to decide on. No child window is made yet, so what may open does so in
-// the browser.
+// The app can close this window while answering. A closed opener makes no child.
 - (id<EHEngineView>)view:(id<EHEngineView>)view openRequested:(EHOpenRequest *)request {
     [[self retain] autorelease];
-    NSString *url = [request url];
-    if (![request frameName] && ![request viaLink]) [(EHApp *)[NSApp delegate] windowNameIsUnknown];
-    id decision = [_mainProcess callSync:@"window.openRequest" payload:@{@"windowId": @(_windowId), @"url": url,
-        @"frameName": [request frameName] ?: @"", @"viaLink": @([request viaLink]), @"features": [request features] ?: @{}} timeout:5.0];
-    if (![(EHApp *)[NSApp delegate] window:self mayOpen:request answer:decision]) return nil;
-    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:url]];
-    return nil;
+    EHApp *app = (EHApp *)[NSApp delegate];
+    if (![request frameName] && ![request viaLink]) [app windowNameIsUnknown];
+    NSMutableDictionary *question = [NSMutableDictionary dictionaryWithDictionary:@{
+        @"windowId": @(_windowId), @"url": [request url], @"frameName": [request frameName] ?: @"",
+        @"viaLink": @([request viaLink]), @"features": [request features] ?: @{}}];
+    if ([app createsChildren]) question[@"child"] = @YES;
+    id decision = [_mainProcess callSync:@"window.openRequest" payload:question timeout:5.0];
+    if (_closed || [app windowWithId:_windowId] != self) return nil;
+    return [app window:self open:request answer:decision];
 }
 
 - (void)view:(id<EHEngineView>)view runDialog:(NSString *)kind text:(NSString *)text

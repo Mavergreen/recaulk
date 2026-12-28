@@ -24,7 +24,7 @@ SDK="$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")"
 set --
 # spec: electron/tests/unit/CMakeLists.txt wk_sources -- WKWebView's engine needs electron/sdk, and the engine here is a stand-in
 for f in "$R"/host/*.m; do
-  case "${f##*/}" in main.m|EHEngineChoice.m|EHWKBridge.m|EHWKEngine.m|EHWKSchemes.m|EHWKStore.m|EHWKView.m) ;; *) set -- "$@" "$f" ;; esac
+  case "${f##*/}" in main.m|EHEngineChoice.m|EHWK*.m) ;; *) set -- "$@" "$f" ;; esac
 done
 for f in Cocoa WebKit Security IOKit Carbon QuartzCore ApplicationServices CoreServices; do set -- "$@" -framework "$f"; done
 "$CL/bin/clang" --no-default-config --target=x86_64-apple-macos10.9 -isysroot "$SDK" -O1 -g -Wall -fblocks \

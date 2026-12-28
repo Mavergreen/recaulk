@@ -595,7 +595,7 @@ const cases = {
     }
   },
 
-  // spec: electron/runtime/host/EHApp.m window:mayOpen:answer: -- the host has these accepted with the opener's
+  // spec: electron/runtime/host/EHApp.m window:open:answer: -- the host has these accepted with the opener's
   async 'the host hears what a window-open handler gives for the page, and of none if it throws'() {
     const host = start();
     const { session, BrowserWindow } = host.electron;
@@ -652,6 +652,88 @@ const cases = {
     }
     BrowserWindow.fromId(id).destroy();
     assert.deepStrictEqual(asked(), denied);
+  },
+
+  async 'only an allowed child reserves an id, carrying just window settings alongside the preference hook'() {
+    const host = start(), { BrowserWindow } = host.electron;
+    const { id, webContents } = new BrowserWindow();
+    const ask = () => JSON.parse(JSON.stringify(host.channel.handlers.get('window.openRequest')({
+      windowId: id, child: true, url: 'about:blank' })));
+    const handlers = { navigation: false, permission: false, window_open: false };
+    assert.deepStrictEqual(ask(), { action: 'allow', handlers, hooks: {}, childId: id + 1, options: {} });
+    assert.strictEqual(BrowserWindow.fromId(id + 1), null);     // the host needn't accept
+    webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    assert.deepStrictEqual(ask(), { action: 'deny' });
+    const reads = [];
+    webContents.setWindowOpenHandler(() => ({
+      get action() { reads.push('action'); return 'allow'; },
+      get overrideBrowserWindowOptions() {
+        reads.push('override');
+        return {
+          show: false, height: 300, title: 'Child',
+          get width() { reads.push('width'); return 400; },
+          get webPreferences() { reads.push('preferences'); return { partition: 'other' }; },
+          get hostedInWindowId() { throw new Error('not a window setting'); },
+        };
+      },
+    }));
+    assert.deepStrictEqual(ask(), { action: 'allow', handlers: { ...handlers, window_open: true },
+      hooks: { setWindowOpenHandler: { explicit: { partition: 'other' }, store: null, preload: null, uncarried: {} } },
+      childId: id + 2, options: { show: false, width: 400, height: 300, title: 'Child' } });
+    assert.deepStrictEqual(reads.sort(), ['action', 'override', 'preferences', 'width']);
+    webContents.setWindowOpenHandler(() => ({ action: 'allow', overrideBrowserWindowOptions: {
+      show: 'false', width: Infinity, height: -1, title: { text: 'Child' } } }));
+    assert.deepStrictEqual(ask().options, {});
+    assert.strictEqual(new BrowserWindow().id, id + 4);
+  },
+
+  async 'a confirmed child is registered once before its first load without asking to create another window'() {
+    const host = start(), { app, BrowserWindow, session, webContents } = host.electron;
+    const partition = 'persist:mine', opener = new BrowserWindow({ webPreferences: { partition } });
+    const url = 'http://unit.invalid/child', options = { width: 400, height: 300, title: 'Child' };
+    const popup = { url, frameName: '_blank', viaLink: false, features: { width: 400 } };
+    opener.webContents.setWindowOpenHandler(() => ({ action: 'allow', overrideBrowserWindowOptions: options }));
+    const { childId } = host.channel.handlers.get('window.openRequest')({ windowId: opener.id, child: true, ...popup });
+    const preferences = { partition, sandbox: true, contextIsolation: true };
+    const confirmation = { windowId: childId, openerId: opener.id, partition, options, preferences, ...popup };
+    const other = new BrowserWindow({}, confirmation, confirmation);
+    assert.strictEqual(other.id, opener.id + 2);
+    assert.deepStrictEqual(createdBy(host).map(({ windowId }) => windowId), [opener.id, other.id]);
+    await settle();
+    const heard = [], created = [];
+    app.on('web-contents-created', (_, contents) => created.push(contents));
+    app.on('browser-window-created', (_, window) => created.push(window));
+    opener.webContents.on('did-create-window', (child, details) => {
+      heard.push([child, details]);
+      child.webContents.once('did-finish-load', () => heard.push(child.webContents.getURL()));
+    });
+    host.emit('window.childCreated', confirmation);
+    host.emit('window.childCreated', confirmation);
+    const child = BrowserWindow.fromId(childId);
+    assert.ok(child instanceof BrowserWindow);
+    assert.strictEqual(child.getTitle(), 'Child');
+    assert.deepStrictEqual(child.webContents.getLastWebPreferences(), preferences);
+    assert.deepStrictEqual(child.webContents.getWebPreferences(), preferences);
+    assert.strictEqual(webContents.fromId(childId), child.webContents);
+    assert.strictEqual(child.webContents.session, session.fromPartition(partition));
+    assert.deepStrictEqual(createdBy(host), []);
+    host.emit('window.didFinishLoad', { windowId: childId, url, loadId: 0 });
+    await settle();
+    assert.deepStrictEqual(created, [child.webContents, child]);
+    assert.deepStrictEqual(heard, [[child, { url, frameName: '', options, disposition: 'new-window',
+      referrer: { url: '', policy: 'strict-origin-when-cross-origin' } }], url]);
+    host.emit('window.closed', { windowId: childId });
+    assert.strictEqual(BrowserWindow.fromId(childId), null);
+  },
+
+  async 'a child confirmed after its opener closed is destroyed at the host'() {
+    const host = start(), { BrowserWindow } = host.electron;
+    const opener = new BrowserWindow(), url = 'about:blank';
+    const { childId } = host.channel.handlers.get('window.openRequest')({ windowId: opener.id, child: true, url });
+    host.emit('window.closed', { windowId: opener.id });
+    host.emit('window.childCreated', { windowId: childId, openerId: opener.id, partition: '', options: {}, url, frameName: '', viaLink: false });
+    assert.deepStrictEqual(BrowserWindow.getAllWindows(), []);
+    assert.deepStrictEqual(host.take('window.destroy').map(({ p }) => p), [{ windowId: opener.id + 1 }]);
   },
 
   // spec: electron/runtime/host/EHApp.m answerToUse: -- and a refusal leaves everything as it was
