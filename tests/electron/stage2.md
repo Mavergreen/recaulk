@@ -406,6 +406,38 @@ either case from both the report and the inventory.
 Repeat strict analysis with the pinned tool once it supports the overlay,
 with matching build evidence and the final installation layout.
 
+### Core at 193d0c6 with build evidence
+
+On 2026-12-28 the same development analyzer ran on a fresh build from
+`sh build/electron-core.sh OUT 20261228.1 NODE`. The unstripped core's
+SHA-256 was `c22c01f9ba4d49fdd659f457f50b13a067af6dc78d832acc2336a804e2e438b5`.
+With the installed dependencies staged as above, the diagnostic used
+
+```sh
+drydock-objc evidence --artifact "$C" --prestrip "$C" --source-root "$PWD/electron" \
+  --references "$REF" --overlay "$OVERLAY" --output "$EVIDENCE"
+drydock-objc analyze --artifact "$C" --root "$VOLUME" --references "$REF" \
+  --overlay "$OVERLAY" --dsym "$C.dSYM" --dependency-map "$MAP" \
+  --source-root "$PWD/electron" --build-evidence "$EVIDENCE" --mode strict --report "$REPORT"
+```
+
+Using separate evidence for Aqua WebKit 9625.2.8.11.9.3 and 9625.2.8.11.9.4
+(Drydock 67fd324 and f27e5aa respectively), both analyses exited 1.
+Comparing `findings` by `id` gave identical verdicts at all 6,776 sites.
+3,102 were supported, 3,673 unresolved and one private (`paste:`).
+The proof text differed at 802 sites. The command handler
+`-[EHApp resultForCommand:payload:error:]` accounted for 878 unresolved
+calls. No exceptions were supplied.
+
+A separate two-function dylib built with the same SDK and optimization
+tested allocation by `NSClassFromString(@"WKWebView")` and through a
+weak import with a nil check. The same evidence and analysis commands
+on the .3 overlay, omitting the dependency map for this small dylib,
+reported `alloc` unresolved by name and supported through the weak import.
+Both left `initWithFrame:configuration:` and `_close` unresolved. The core
+uses the weak import. This remains a diagnostic result. The pinned
+tool and the strict compatibility requirement are unchanged.
+
 ### Launcher and receipt checks
 
 Selecting `stage2-final` adds a converted-shape app. Its executable is a
