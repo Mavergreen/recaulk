@@ -546,6 +546,13 @@ NOT_IN_C = {
         "CxxRuntime.test_check": "test_receipt_c.py's Launch.test_addons",
         "Revisions.test_an_id_that_informs_never_gets_worse": BUILD,
         "Revisions.test_the_check_can_fail": BUILD,
+        "EngineRows.test_a_loss_has_words": BUILD,
+        "EngineRows.test_each_row_was_read": BUILD,
+        "EngineRows.test_electron_s_defaults_are_taken_without_a_word": BUILD,
+        "EngineRows.test_every_class_can_be_made": BUILD,
+        "EngineRows.test_every_preference_has_a_row": BUILD,
+        "EngineRows.test_what_must_be_stated_is_what_every_class_states": BUILD,
+        "Spi.test_private_methods_it_implements": BUILD,
         "Spi.test_table_matches_the_document": BUILD,
     },
     "test_defaults": {
