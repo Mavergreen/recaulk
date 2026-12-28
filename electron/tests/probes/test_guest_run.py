@@ -56,6 +56,7 @@ exit ${STAGE1_STATUS:-0}
 BASELINE = """#!/bin/sh
 echo "guest-baseline $* watchdog=${BASELINE_WATCHDOG:-} budget=${BASELINE_BUDGET:-}" >> "$LOG"
 echo "guest-baseline ran: $1"
+if [ "$1" = prepare ]; then (umask 077; echo "${PREPARATION:-ok}" > "$3"); fi
 """
 
 
@@ -459,6 +460,21 @@ class GuestRunTest(unittest.TestCase):
         self.assertIn("electron guest-run: run_panes.py exited 3", out.splitlines())
         self.index(log, "pfctl -f /etc/pf.conf")
         self.assertEqual(len(lanes), 1)
+
+    def test_webkit1_handoff_keeps_the_private_runner_with_the_fresh_user(self):
+        folder = os.path.join(self.probes, "baseline")
+        self.write(os.path.join(folder, "guest-baseline.sh"), BASELINE + """
+if [ "$1" = webkit1-suites ]; then
+    echo "webkit1 $HOME $TMPDIR $GUEST_AQUA $(cat "$2")" >> "$LOG"
+    case "$2" in "$FRESH_SHARED"/*|"$SHARED_REAL"/*) ;; *) exit 44 ;; esac
+    "$PYTHON" -c 'import os,sys; assert os.stat(sys.argv[1]).st_mode & 0o777 == 0o644' "$2" || exit 45
+fi
+""")
+        shutil.copy(os.path.join(HERE, "..", "baseline", "guest-webkit1-suites.sh"), folder)
+        for state in ("ok", "preparation failed"):
+            out, log, _ = self.run_guest("inputs", "webkit1-suites", AQUA_OTHER="1", PREPARATION=state,
+                                        SHARED_REAL=os.path.realpath(os.path.join(self.dir, "shared")))
+            self.assertIn("webkit1 /Users/freshprobe /tmp /usr/bin/env " + state, log, out)
 
     def test_acceptance_lane_order(self):
         for directory, name in (("stage2", "stage2"), ("baseline", "webkit1-suites")):

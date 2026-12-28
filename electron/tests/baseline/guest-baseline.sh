@@ -133,14 +133,17 @@ began="$(date +%s)"
 #       works. verify.py lists no mode trace-hooks, so this line fails the job; hooks_failed is for what is traced. The
 #       library is tested once for each STATE, by whichever phase comes first
 hooks_failed=
-if [ ! -f "$state.hooks" ]; then
+# WebKit1 runs once with a read-only preparation file from another user.
+hooks="$state.hooks"
+[ "${mode:-}" != webkit1-suites ] || hooks="$D/hooks"
+if [ ! -f "$hooks" ]; then
   status=0
   bounded "$PYTHON" "$HERE/trace_hooks.py" "$HERE" 2>&1 || status=$?
-  echo "$status" > "$state.hooks"
+  echo "$status" > "$hooks"
   [ "$status" = 0 ] ||
     printf 'ELECTRON-PROBE {"mode": "trace-hooks", "status": "failed", "reason": "trace_hooks.py exited %s"}\n' "$status"
 fi
-[ "$(cat "$state.hooks" 2>/dev/null)" = 0 ] || hooks_failed=1
+[ "$(cat "$hooks" 2>/dev/null)" = 0 ] || hooks_failed=1
 if [ "$phase" = passes ] && [ -n "$hooks_failed" ]; then
   incomplete 0 "the trace hooks failed their test"
   exit 0

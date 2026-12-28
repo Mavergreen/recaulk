@@ -156,6 +156,7 @@ class GuestBaselineTest(Fixture):
         self.assertEqual([line for line in self.log_lines() if line.startswith("host ")], ["host test webkit1"], out)
         reports = [json.loads(line.split(" ", 1)[1]) for line in out.splitlines() if line.startswith("ELECTRON-PROBE ")]
         self.assertEqual(reports[1:], [{"mode": "webkit1-done", "exit": 0}])
+        self.assertFalse(os.path.exists(self.state + ".hooks"))
         self.assertEqual(reports[0]["mode"], "webkit1-suites")
         self.assertEqual(len(reports[0]["checks"]), 241)
 

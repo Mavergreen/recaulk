@@ -288,7 +288,15 @@ if [ -n "$final" ]; then
   filter_after stage2-final
 fi
 if [ -n "$webkit1" ]; then
-  GUEST_AQUA="$AQUA" GUEST_MARKER="$MARKER" PYTHON="$PYTHON" \
-    sh "$HERE/baseline/guest-webkit1-suites.sh" "$D/baseline-prepared" || { say "guest-webkit1-suites.sh exited $?"; failed=1; }
+  # Only the preparation result crosses users. Create the scratch directory,
+  # keychain and app as freshprobe. Already in Aqua, run its commands directly.
+  if cp "$D/baseline-prepared" "$HERE/baseline-prepared" && chmod 644 "$HERE/baseline-prepared"; then
+    "$AQUA" env RECAULK_ELECTRON_PROBES=true GUEST_AQUA=/usr/bin/env TMPDIR=/tmp GUEST_MARKER="$MARKER" PYTHON="$PYTHON" \
+      sh "$HERE/baseline/guest-webkit1-suites.sh" "$HERE/baseline-prepared" ||
+      { say "guest-webkit1-suites.sh exited $?"; failed=1; }
+  else
+    say "could not hand the WebKit1 preparation result to the fresh user"
+    failed=1
+  fi
   filter_after webkit1-suites
 fi
