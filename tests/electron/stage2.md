@@ -144,6 +144,44 @@ server startup limit. A simulated 3.2-second loopback answer failed the
 old check and passed the new one. The exclusive IPv4 loopback requirement
 and guest packet filter are unchanged.
 
+### P0 with the 15-second lookup limit
+
+[Run 52322622488](https://github.com/Mavergreen/recaulk/actions/runs/52322622488)
+at `5959602` reached WebKit. To replay job 161839975723 on that checkout, run
+
+```sh
+gh api --allow-escape-sequences repos/Mavergreen/recaulk/actions/jobs/161839975723/logs > wait.log
+grep -E 'guest-run: added p0|pane_server: p0|panes: origins|ELECTRON-PANE p0:|Errno 35' wait.log
+python3 -B electron/tests/probes/judge.py wait.log
+```
+
+The guest added the alias. Lookup returned only `127.0.0.1` after 5.003 s.
+WebKit classified the named HTTP control on port 52035 as insecure in
+all three variants. The server saw each control page request, but none
+of its resource requests. Each control reported zero of six checks settled.
+
+| Variant | Served HTTPS | Simulated HTTPS | P0 verdict |
+|---|---|---|---|
+| plain | All six loaded | All six loaded | FAIL |
+| plist | Five settled, none loaded | Five settled, none loaded | INCONCLUSIVE |
+| spi | Five settled, none loaded | Five settled, none loaded | INCONCLUSIVE |
+
+The lookup time measures the server process. The page probe in
+`electron/tests/panes/probes.m` starts its own five-second wait when
+it requests each page, then waits another 500 ms. The report has no
+per-resource completion times. The reason for the unfinished checks
+remains UNVERIFIED. Neither setting qualifies for enforcement.
+
+The P4 plain Tab traversal failed. Later, while printing part 12 of 18
+of P2b plain, `run_panes.py` raised `IOError: [Errno 35] Resource temporarily
+unavailable`. The remaining probes did not run. The P0 reports preceded
+that failure and each had its complete single part. A nonblocking pipe
+reproduced errno 35 locally on Python 2.7. The local writer now resumes
+from the last byte written. Running
+`python3 -B electron/tests/panes/test_run_panes.py ReportTest` passed all
+four tests, including a byte comparison with a slow reader. A guest
+run with this writer remains UNVERIFIED.
+
 ### Facts
 
 The judge reported `stage2-facts: INCOMPLETE`. The fresh user check passed.
