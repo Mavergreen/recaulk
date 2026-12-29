@@ -1050,3 +1050,23 @@ the fault handlers. Moving that assignment after `leaveNoCrashReport()`
 gave `no-crash-reports OK` with the same check. The probe build's CMake
 configuration with `--build BUILD --target wk_bridge` produced
 `Built target wk_bridge`. The guest paste cases have yet to run.
+
+### Run C corrected dispatch
+
+[Run 52431579588](https://github.com/Mavergreen/recaulk/actions/runs/52431579588/job/162192602442)
+at `15f55dd` included only the startup reorder over `b1c2769`.
+In the Linux build log, `grep -c 'PASS tests/' LOG` gave 200, including
+`tests/no-crash-reports.sh`. The log reported `stage2-build OK` and
+`probes-build OK`, then `probes-verify FAILED`. The script argument
+check in `electron/tests/stage2/test_verify.py` reported
+`'webviewTag' : private`. The guest, publication and retry were skipped.
+
+Locally, `python3 -B -m unittest electron.tests.stage2.test_verify.ProgramsTest`
+reproduced the missing argument. The facts probe now passes Boolean
+false explicitly. The private script only watches for webviews when
+that argument is strictly true. With `GUEST_PYTHON` set to each of
+`/usr/bin/python2.7` and `python3`, running
+`python3 -B -m unittest electron.tests.stage2.test_verify` passed all
+36 tests. Both `sh tests/electron/stage2-build.sh` and
+`sh tests/no-crash-reports.sh` passed. Run C guest results remain
+UNVERIFIED.
