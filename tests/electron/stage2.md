@@ -1070,3 +1070,23 @@ that argument is strictly true. With `GUEST_PYTHON` set to each of
 36 tests. Both `sh tests/electron/stage2-build.sh` and
 `sh tests/no-crash-reports.sh` passed. Run C guest results remain
 UNVERIFIED.
+
+### Run C with explicit webviewTag
+
+[Run 52452042988](https://github.com/Mavergreen/recaulk/actions/runs/52452042988/job/162261264846)
+at `973176c` passed all 200 host-independent suites and the probe
+verifier. The Linux job log gave 200 for `grep -c 'PASS tests/' LOG`,
+`probes-verify OK: 592 tests` and 25 successful test groups for
+`grep -c ': Ran .*test' LOG` in the C acceptance step. The sanitizer
+control failed separately. The out-of-bounds read in the test program
+at `accept_cli.c:390` reported insufficient space and exited 1 before
+the expected AddressSanitizer heap diagnostic. Mavericks was skipped.
+
+A local Debian container with GCC 14.2 reproduced the diagnostic on the
+isolated control with `cc -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 -g -O1 control.c -pthread -o control` then
+`./control --read-past`. Making the pointer itself volatile produced
+`AddressSanitizer: heap-buffer-overflow` for the same one-byte read.
+Running the control portion of `tests/electron/accept-c.sh` with the
+full test executable confirmed that diagnostic on Linux and status
+70 under Guard Malloc on Mavericks. The 25 groups were not rerun
+locally for this change.
