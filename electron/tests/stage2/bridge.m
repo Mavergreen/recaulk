@@ -43,7 +43,7 @@ static id worldOf(NSString *name) { return [name isEqual:@"page"] ? factsWorld(n
     if (!version) factsFinish(@"incomplete", @"sandbox-surface.json has no rows");
     texts = [NSMutableDictionary new];
     [texts setObject:script(@"page", @{@"nonce": nonce}) forKey:@"page"];
-    [texts setObject:script(@"private", @{@"secret": ofPrivate}) forKey:@"private"];
+    [texts setObject:script(@"private", @{@"secret": ofPrivate, @"webviewTag": @NO}) forKey:@"private"];
     [texts setObject:script(@"preload", @{@"secret": ofPreload, @"nonce": nonce, @"viewId": @1, @"surface": [surfaces objectForKey:version],
                                        @"versions": @{@"electron": version, @"node": @"24.6.0"}, @"systemVersion": @"10.9.5", @"argv": @[@"/stage2"], @"env": @{},
                                        @"preloads": @[@{@"path": @"/stage2/preload.js", @"source": source}]})
