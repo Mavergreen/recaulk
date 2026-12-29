@@ -5,7 +5,7 @@
 #          and keeps each stage's output in LOGS/STAGE.log. A stage that fails does not stop the rest, since each says
 #          something by itself; the exit is 1 if any failed. A guest that does not come back ends the run, and so does a
 #          guest that restarted by itself during a stage, which is what a panic looks like from here.
-#          The guest's ~/kpatch-dir names the workspace; its first step (release.yml, kpatch-boot) writes that.
+#          The guest's ~/kpatch-dir names the workspace; its first step (release.yml, on-mavericks-kpatch-boot) writes that.
 # spec: docs/kernel-patch-library.md "Tests"
 set -eu
 L="${1:?usage: kpatch-stages.sh LOGS}"
@@ -15,7 +15,7 @@ tries="${KPATCH_RESTART_TRIES:-60}"; pause="${KPATCH_RESTART_PAUSE:-5}"
 # platform: 10.9's kern.bootsessionuuid is new at each boot; kern.boottime also moves when the clock is set
 session() { timeout 20 ssh -o ConnectTimeout=5 mavericks 'sysctl -n kern.bootsessionuuid' 2>/dev/null; }
 die() { echo "::error::$*"; collect; exit 1; }
-# what the guest itself kept, panic reports included; a guest that cannot answer leaves what there is
+# spec: docs/kernel-patch-library.md "Tests" -- what the guest itself kept, panic reports included; a guest that cannot answer leaves what there is
 collect() {
   # shellcheck disable=SC2016
   timeout 60 ssh -o ConnectTimeout=5 mavericks 'sysctl kern.bootargs hw.ncpu; kextstat -l | grep -v com.apple
@@ -35,7 +35,7 @@ stage() {
   if [ "$rc" = 0 ]; then echo "ok $1"; else echo "::error::$1 failed (exit $rc)"; fail=1; fi
   now="$(session)" || now=
   if [ -z "$now" ]; then
-    # a guest that panicked is down for a while: wait for it, so that its panic report is kept
+    # spec: docs/kernel-patch-library.md "Tests" -- a guest that panicked is down for a while: wait for it, so that its panic report is kept
     wait_for_other "$s" || die "the guest stopped answering during $1"
     now=again
   fi

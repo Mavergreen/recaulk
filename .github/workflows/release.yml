@@ -567,8 +567,8 @@ jobs:
     secrets:
       SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
 
-  # Release-only disposable guests. Neither shares a kernel with the regular tests.
-  kpatch-boot:
+  # spec: docs/kernel-patch-library.md "Tests" -- Release-only disposable guests. Neither shares a kernel with the regular tests.
+  on-mavericks-kpatch-boot:
     needs: [version-check, build]
     if: needs.version-check.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -592,9 +592,9 @@ jobs:
           set -eu
           export MAVERICKS_BUILD_ROOT="$RUNNER_TEMP/mm-build"
           sh build/build-lib.sh
-          sh tests/kpatch-stages-test.sh
-          sh tests/kpatch-rules-test.sh
-          sh tests/kpatch-build-test.sh
+          for test in tests/kpatch-*-test.sh; do
+            sh "$test"
+          done
           mkdir mm-build
           (cd "$MAVERICKS_BUILD_ROOT/$(basename "$PWD")" && tar -cf - stage test-bin) | tar -xf - -C mm-build
           # spec: tests/guest/kpatch-boot.sh -- 10.9 loads an unsigned kext from /Library/Extensions only when it is listed
@@ -625,7 +625,7 @@ jobs:
           name: kpatch-logs
           path: ${{ runner.temp }}/kpatch-logs
   # spec: docs/kernel-patch-library.md "Tests" -- a job of its own: a panic here must not cost the other job's answers
-  kpatch-runtime:
+  on-mavericks-kpatch-runtime:
     needs: [version-check, build]
     if: needs.version-check.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -649,8 +649,9 @@ jobs:
           set -eu
           export MAVERICKS_BUILD_ROOT="$RUNNER_TEMP/mm-build"
           sh build/build-lib.sh
-          sh tests/kpatch-insn-test.sh
-          for t in rules park stub apply build runtime; do sh "tests/kpatch-$t-test.sh"; done
+          for test in tests/kpatch-*-test.sh; do
+            sh "$test"
+          done
           mkdir mm-build
           (cd "$MAVERICKS_BUILD_ROOT/$(basename "$PWD")" && tar -cf - stage test-bin) | tar -xf - -C mm-build
       - name: Boot Mac OS X 10.9.5, and patch its kernel
@@ -668,7 +669,7 @@ jobs:
           run: |
             set -eu
             sw_vers
-            # the ordinary programs first: the last one changes the kernel for good
+            # spec: docs/kernel-patch-library.md "Tests" -- the ordinary programs first: the last one changes the kernel for good
             RECAULK_BUILD="$PWD/mm-build" sh tests/guest/run-runtime-tests.sh tests/kpatch-rules-test.sh tests/kpatch-park-test.sh \
               tests/kpatch-stub-test.sh tests/kpatch-apply-test.sh tests/kpatch-build-test.sh tests/kpatch-runtime-test.sh
       # platform: ssh mavericks reaches the guest from steps after the action's; after a panic it answers once it has restarted
@@ -688,7 +689,7 @@ jobs:
           path: ${{ runner.temp }}/kpatch-runtime
 
   publish:
-    needs: [version-check, build, scan, on-mavericks, on-mavericks-macos-tier, modern-smoke, fixture-honesty, kpatch-boot, kpatch-runtime]
+    needs: [version-check, build, scan, on-mavericks, on-mavericks-macos-tier, modern-smoke, fixture-honesty, on-mavericks-kpatch-boot, on-mavericks-kpatch-runtime]
     if: needs.version-check.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
     permissions:
       contents: write
@@ -716,7 +717,7 @@ jobs:
   required:
     name: required (release)
     if: always()
-    needs: [version-check, build, fixture-honesty, on-mavericks, on-mavericks-macos-tier, modern-smoke, scan, publish, retry, kpatch-boot, kpatch-runtime]
+    needs: [version-check, build, fixture-honesty, on-mavericks, on-mavericks-macos-tier, modern-smoke, scan, publish, retry, on-mavericks-kpatch-boot, on-mavericks-kpatch-runtime]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1

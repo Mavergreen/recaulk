@@ -163,8 +163,8 @@ done
   || { echo "on-mavericks-macos-tier's GITHUB_TOKEN reads contents and writes packages (mavericks-vm's image cache), as on-mavericks's"; exit 1; }
 [ "$(printf '%s\n' "$om" | grep -A3 '^    permissions:$' | sed 1d | tr -d ' ' | tr '\n' ' ')" = 'contents:read packages:write steps: ' ] \
   || { echo "on-mavericks's permissions moved; keep on-mavericks-macos-tier's the same"; exit 1; }
-# The reboot and runtime tests each need their own disposable guest.
-for gate in kpatch-boot kpatch-runtime; do
+# spec: docs/kernel-patch-library.md "Tests" -- The reboot and runtime tests each need their own disposable guest.
+for gate in on-mavericks-kpatch-boot on-mavericks-kpatch-runtime; do
   for downstream in publish required; do
     job "$downstream" | grep -Eq "needs: .*[, ]${gate}[] ,]" || { echo "$downstream must wait for $gate"; exit 1; }
   done

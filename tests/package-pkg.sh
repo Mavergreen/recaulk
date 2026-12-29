@@ -102,7 +102,7 @@ need 'usr/local/mavergreen/recaulk/share/recaulk/system-overrides.txt'
 need 'usr/local/mavergreen/recaulk/share/recaulk/dlsym-backfills.txt'
 need 'Library/Application Support/Mavergreen/recaulk-updater.app/Contents/Resources/recaulk-updater.icns'
 need 'Library/LaunchAgents/dev.mavergreen.recaulk-updatecheck.plist'
-# Both libraries are package-only, independently recorded for uninstall.
+# spec: INGREDIENTS.md -- Both libraries are package-only, independently recorded for uninstall.
 need 'usr/local/mavergreen/recaulk/include/recaulk/kpatch.h'
 cmp src/kpatch/kpatch.h "$tmp/files/usr/local/mavergreen/recaulk/include/recaulk/kpatch.h"
 for name in RecaulkKPI RecaulkPatch; do

@@ -14,7 +14,7 @@ fi
 runtime_half
 "$(tbin stub)"
 "$(tbin stub)" drain
-# one run in ten or so misses it, so up to six
+# spec: docs/kernel-patch-library.md "Tests" -- one run in ten or so misses it, so up to six
 i=0; rc=0
 while [ "$i" -lt 6 ] && [ "$rc" = 0 ]; do i=$((i + 1)); rc=0; "$(tbin wrong)" drain > /dev/null 2>&1 || rc=$?; done
 [ "$rc" = 42 ] || { echo "FAIL: reading the handler before counting in was not caught in $i runs (exit $rc)"; exit 1; }

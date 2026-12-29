@@ -9,7 +9,7 @@ trap 'rm -rf "$d"' EXIT
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 mkdir "$d/bin"
-# the guest's state: $G/boot is its boot number; FAILS, PANICS and DEAD name the stage, or restart, that goes wrong
+# spec: docs/kernel-patch-library.md "Tests" -- the guest's state: $G/boot is its boot number; FAILS, PANICS and DEAD name the stage, or restart, that goes wrong
 cat > "$d/bin/ssh" <<'EOF2'
 #!/bin/sh
 for c in "$@"; do :; done

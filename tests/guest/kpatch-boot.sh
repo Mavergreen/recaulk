@@ -26,7 +26,7 @@ BP=/Library/Preferences/SystemConfiguration/com.apple.Boot.plist
 OLDBP=/var/root/kpatch-boot.Boot.plist
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
-# put DIR NAME: installs that build's kext as kextd demands, root:wheel
+# spec: docs/kernel-patch-library.md "Tests" -- put DIR NAME: installs that build's kext as kextd demands, root:wheel
 put() {
   sudo -n rm -rf "${E:?}/${2:?}.kext"
   sudo -n cp -R "$B/$1/$2.kext" "$E/"
@@ -34,7 +34,7 @@ put() {
   sudo -n chmod -R go-w "$E/$2.kext"
 }
 version_of() { kextstat -l | awk -v id="$1" '$6 == id { gsub(/[()]/, "", $7); print $7 }'; }
-# the probe's answers, once the LaunchDaemon has loaded it; and one answer by name
+# spec: docs/kernel-patch-library.md "Tests" -- the probe's answers, once the LaunchDaemon has loaded it; and one answer by name
 answers() {
   _i=0
   until sysctl -n debug.recaulk_kpatch_probe 2>/dev/null; do
@@ -43,8 +43,8 @@ answers() {
   done
 }
 get() { printf '%s\n' "$A" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
-# refused_for_library TEXT: a refusal over the library or its version, not (say) the kext's own signature. kextload's
-# words for it are not known for certain, so the whole evidence is printed for a person to read, whatever this says
+# spec: docs/kernel-patch-library.md "Tests" -- refused_for_library TEXT: a refusal over the library or its version, not (say) the kext's own signature. kextload's
+#       words for it are not known for certain, so the whole evidence is printed for a person to read, whatever this says
 refused_for_library() { printf '%s\n' "$1" | grep -qiE 'dependenc|version|compatible'; }
 finish() { [ "$fail" = 0 ] || exit 1; echo "kpatch-boot $1 OK"; exit 0; }
 
@@ -124,7 +124,7 @@ cpus1-arm)
   echo "kernel flags: $(defaults read "${BP%.plist}" 'Kernel Flags')"
   finish cpus1-arm ;;
 cpus1)
-  # put back first, so that a failure here does not leave the later stages on one CPU
+  # spec: docs/kernel-patch-library.md "Tests" -- put back first, so that a failure here does not leave the later stages on one CPU
   sudo -n cp -p "$OLDBP" "$BP"
   case " $(sysctl -n kern.bootargs) " in *' cpus=1 '*) ;; *) bad "the kernel did not get cpus=1: '$(sysctl -n kern.bootargs)'" ;; esac
   A="$(answers)" || { echo "FAIL: the probe is not loaded with cpus=1: $(sudo -n cat "$LOG" 2>&1)"; exit 1; }

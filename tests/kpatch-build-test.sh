@@ -12,7 +12,7 @@ bad() { echo "FAIL: $*"; fail=1; }
 O="$(dirname "$(tbin x)")"
 N=RecaulkPatch
 K="$O/n/$N.kext"
-# kp_build OUT VERSION [SRC NAME]: the library, or a kext that uses it
+# spec: docs/kernel-patch-library.md "Tests" -- kp_build OUT VERSION [SRC NAME]: the library, or a kext that uses it
 kp_build() {
   VERSION="$2" KEXT_SRC="${3:-src/kpatch}" KEXT_NAME="${4:-$N}" KEXT_CFLAGS=-Isrc/kpatch sh build/build-kext.sh "$1" > "$1.log" 2>&1 \
     || { echo "FAIL: ${4:-$N} did not build:"; sed 's/^/    | /' "$1.log"; exit 1; }
@@ -50,7 +50,7 @@ if compiling; then
     [ -f "tests/fixtures/kpi-10.9/$id.txt" ] && cat "tests/fixtures/kpi-10.9/$id.txt" >> "$O/available"
   done
   LC_ALL=C sort -u -o "$O/available" "$O/available"
-  # imports DIR: the names DIR's objects leave undefined. platform: libkmod.a, linked last, supplies _start and _stop
+  # spec: docs/kernel-patch-library.md "Tests" -- imports DIR: the names DIR's objects leave undefined. platform: libkmod.a, linked last, supplies _start and _stop
   imports() {
     "$NM" -m "$1"/obj/*.o | awk '!/undefined/ { print $NF }' | LC_ALL=C sort -u > "$O/defined"
     "$NM" -u "$1"/obj/*.o | awk 'NF { print $NF }' | grep -v ':$' | LC_ALL=C sort -u | LC_ALL=C comm -23 - "$O/defined" \
@@ -79,7 +79,7 @@ if compiling; then
   [ "$(need probe2 RecaulkPatchProbe2)" = 1.0.0 ] || bad "the second probe needs '$(need probe2 RecaulkPatchProbe2)', not 1.0.0"
   [ "$(need probe3 RecaulkPatchProbe3)" = 9912.31.2 ] || bad "the third probe needs '$(need probe3 RecaulkPatchProbe3)', not 9912.31.2"
 fi
-# runtime_half ends a build-only run with 0, so what failed above says so first
+# spec: docs/kernel-patch-library.md "Tests" -- runtime_half ends a build-only run with 0, so what failed above says so first
 [ "$fail" = 0 ] || exit 1
 runtime_half
 # platform: kextutil -n links without loading and needs no root (as tests/kext-link.sh)

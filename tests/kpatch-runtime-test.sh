@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 O="$(dirname "$(tbin x)")"
-# build DIR SRC NAME [CFLAGS]
+# spec: docs/kernel-patch-library.md "Tests" -- build DIR SRC NAME [CFLAGS]
 build() {
   rm -rf "${O:?}/$1"
   VERSION=20991231.1 KEXT_SRC="$2" KEXT_NAME="$3" KEXT_CFLAGS="-Isrc/kpatch${4:+ $4}" sh build/build-kext.sh "$O/$1" > "$O/$1.log" 2>&1 \
@@ -58,7 +58,7 @@ unload() { sudo -n kextunload -b "$1" > "$d/unload.log" 2>&1; }
 S=debug.recaulk_kpatch_user
 now() { A="$(sysctl -n "$S")" || A=; }
 word() { printf '%s\n' "$A" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
-# act WORD: the kext does it, and A is its answer; again for up to 5 s while a CPU is missing, as a product would
+# spec: docs/kernel-patch-library.md "Tests" -- act WORD: the kext does it, and A is its answer; again for up to 5 s while a CPU is missing, as a product would
 act() {
   _i=0
   while :; do
@@ -69,22 +69,22 @@ act() {
   done
 }
 retries=0
-# is WHAT ERR STATE: the answer's errno and state, src/kpatch/kpatch.h's numbers
+# spec: docs/kernel-patch-library.md "Tests" -- is WHAT ERR STATE: the answer's errno and state, src/kpatch/kpatch.h's numbers
 is() { [ "$(word err) $(word state)" = "$2 $3" ] || bad "$1: want err=$2 state=$3, got: $A"; }
-# bytes WHAT STOCK|NEW STOCK|NEW: the kernel's bytes at the first plan's site, and at the second's two
+# spec: docs/kernel-patch-library.md "Tests" -- bytes WHAT STOCK|NEW STOCK|NEW: the kernel's bytes at the first plan's site, and at the second's two
 bytes() {
   case "$2" in stock) _a=5f ;; *) _a=4f ;; esac
   case "$3" in stock) _c="bcb5c5ff 4531e4" ;; *) _c="bc86c6ff 41b409" ;; esac
   [ "$(word attach) $(word call) $(word result)" = "$_a $_c" ] || bad "$1: want the kernel's bytes to be $_a $_c, got: $A"
 }
-# does WHAT N: what the kernel does with an event added already triggered
+# spec: docs/kernel-patch-library.md "Tests" -- does WHAT N: what the kernel does with an event added already triggered
 does() { _t="$("$(tbin trigger)")" || _t=failed; [ "$_t" = "$2" ] || bad "$1: want an added trigger delivered: $2, got: $_t"; }
 
 ! loaded dev.mavergreen.ringbuoy || { echo "FAIL: Ringbuoy is loaded, and it has these bytes already"; exit 1; }
 ! loaded $LIB || unload $LIB || { echo "FAIL: another RecaulkPatch.kext is loaded, and in use"; exit 1; }
 does "stock" 0
 
-# a start that fails before it applies leaves nothing, and frees the library
+# spec: docs/kernel-patch-library.md "Tests" -- a start that fails before it applies leaves nothing, and frees the library
 ! load failstart/RecaulkPatchUser || bad "the kext whose start fails loaded"
 ! loaded $ID || bad "the kext whose start failed is still loaded"
 loaded $LIB || bad "the library was not loaded for it: $(cat "$d/load.log")"
@@ -99,7 +99,7 @@ act apply0; is "applied twice" 16 5
 [ "${A#*why=}" = "clashes with kpatch-user/attach" ] || bad "a clash with itself says: $A"
 ! unload $LIB || bad "the library unloaded under a kext that uses it"
 
-# a second product that wants the same bytes is told whose they are, and changes nothing
+# spec: docs/kernel-patch-library.md "Tests" -- a second product that wants the same bytes is told whose they are, and changes nothing
 load user2/RecaulkPatchUser2 || bad "the second kext did not load: $(cat "$d/load.log")"
 S=debug.recaulk_kpatch_user2
 act apply1; is "the second product" 16 5; bytes "the second product" new new
@@ -113,7 +113,7 @@ S=debug.recaulk_kpatch_user
 now; bytes "the second kext unloaded" new stock
 act restore0; is "one site restored" 0 6; bytes "one site restored" stock stock; does "one site restored" 0
 
-# a byte changed behind the library's back: not applied; or, once applied, not restored, and the kext stays and works
+# spec: docs/kernel-patch-library.md "Tests" -- a byte changed behind the library's back: not applied; or, once applied, not restored, and the kext stays and works
 act flip; act apply1; is "a changed byte" 3 4; bytes "a changed byte" stock stock
 [ "$(word site)" = 0 ] || bad "the changed byte is in site 0, but it says: $A"
 act flip; act apply1; is "the byte put back" 0 1
@@ -126,14 +126,14 @@ fi
 unload $ID || bad "the kext would not unload once the byte was back: $(cat "$d/unload.log")"
 does "unloaded" 0
 
-# a later plan refused does not fail a start that has applied one
+# spec: docs/kernel-patch-library.md "Tests" -- a later plan refused does not fail a start that has applied one
 load atstart/RecaulkPatchUser || bad "the kext that applies in its start did not load: $(cat "$d/load.log")"
 now; is "a bad plan after a good one" 22 0; bytes "a bad plan after a good one" new stock; does "applied at start" 1
 unload $ID || bad "the kext that applies in its start would not unload: $(cat "$d/unload.log")"
 does "unloaded again" 0
 unload $LIB || bad "the library would not unload with nobody using it: $(cat "$d/unload.log")"
 
-# 100 times, while programs start and files are copied
+# spec: docs/kernel-patch-library.md "Tests" -- 100 times, while programs start and files are copied
 : > "$d/load"
 for i in 1 2 3; do ( while [ -e "$d/load" ]; do /usr/bin/true; done ) & done
 ( while [ -e "$d/load" ]; do cp /mach_kernel "$d/copy"; cat "$d/copy" > /dev/null; done ) &
@@ -148,17 +148,17 @@ unload $ID || bad "the kext would not unload after $i rounds: $(cat "$d/unload.l
 rm -f "$d/load"; wait
 echo "kpatch-runtime-test: $i rounds under load, $retries retries for a missing CPU"
 
-# last, what only a restart ends. A product that breaks the rule and fails its start after applying: its plan stays, owned
+# spec: docs/kernel-patch-library.md "Tests" -- last, what only a restart ends. A product that breaks the rule and fails its start after applying: its plan stays, owned
 ! load failafter/RecaulkPatchUser || bad "the kext that fails after applying loaded"
 ! loaded $ID || bad "the kext that failed after applying is still loaded"
 does "a plan left behind" 1
 ! unload $LIB || bad "the library unloaded, and forgot a plan the kernel still holds"
 
-# hooks: a call every socketpair(2) makes, and the pointers every script's exec goes through. Only now, since once a hook has
-# been in the kernel the library stays until a restart, whatever else it holds
+# spec: docs/kernel-patch-library.md "Tests" -- hooks: a call every socketpair(2) makes, and the pointers every script's exec goes through. Only now, since once a hook has
+#       been in the kernel the library stays until a restart, whatever else it holds
 printf '#!/bin/sh\nexit 5\n' > "$d/script"; chmod +x "$d/script"
 script() { _rc=0; "$d/script" || _rc=$?; [ "$_rc" = 5 ]; }
-# as WORD [THREADS]: the process that marks itself for WORD, then calls socketpair
+# spec: docs/kernel-patch-library.md "Tests" -- as WORD [THREADS]: the process that marks itself for WORD, then calls socketpair
 as() { sudo -n env PAIR_SYSCTL="$S" "$(tbin pair)" "$@"; }
 works() { "$(tbin pair)" || bad "$1: a socketpair failed"; script || bad "$1: a script did not run"; }
 hooked() { [ "$(word hooked)" = "$2" ] || bad "$1: want hooked=$2, got: $A"; }
@@ -172,7 +172,7 @@ out="$(as return)" || bad "the process marked for an answer failed"
 [ "$out" = 55 ] || bad "a handler's answer, ENOBUFS (55), did not become socketpair's: '$out'"
 act go
 
-# a thread kept inside a handler: the bytes go back at once, the kext stays; it leaves once the thread has
+# spec: docs/kernel-patch-library.md "Tests" -- a thread kept inside a handler: the bytes go back at once, the kext stays; it leaves once the thread has
 before="$(word pairs)"
 as hold > "$d/held" & held=$!
 i=0; while now; [ "$(word pairs)" = "$before" ] && [ "$i" -lt 50 ]; do i=$((i + 1)); sleep 0.1; done
@@ -188,7 +188,7 @@ rc=0; wait "$held" || rc=$?
 unload $ID || bad "the kext would not unload once the thread was out: $(cat "$d/unload.log")"
 works "drained and unloaded"
 
-# leaving through exit1 instead of returning, from a process of one thread and of eight
+# spec: docs/kernel-patch-library.md "Tests" -- leaving through exit1 instead of returning, from a process of one thread and of eight
 load user/RecaulkPatchUser || bad "the kext did not load again: $(cat "$d/load.log")"
 act apply3; is "a site that may be left" 0 1
 for n in 1 8; do
@@ -201,7 +201,7 @@ sleep 1
 works "after the processes that left"
 unload $ID || bad "the kext would not unload after them: $(cat "$d/unload.log")"
 
-# loaded, hooked and unloaded 100 times, while scripts run and sockets are made
+# spec: docs/kernel-patch-library.md "Tests" -- loaded, hooked and unloaded 100 times, while scripts run and sockets are made
 : > "$d/load"; : > "$d/failures"
 for i in 1 2; do
   ( while [ -e "$d/load" ]; do script || echo script; done >> "$d/failures" ) &

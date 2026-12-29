@@ -78,7 +78,7 @@ sh "$SCRIPTS/stage_pkg_from_archive.sh" --repo "$MAVERICKS_ROOT" \
   "$ARCHIVE" "$MAVERICKS_ROOT/packaging/recaulk.standalone-bundled" "$STAGE"
 rm -rf "${SA:?}"
 
-# Both libraries belong to the pkg alone. Keep their objects and linkers separate.
+# spec: INGREDIENTS.md -- Both libraries belong to the pkg alone. Keep their objects and linkers separate.
 VERSION="$VERSION" sh "$SELF/build-kext.sh" "$OUT/kext" >&2
 VERSION="$VERSION" KEXT_NAME=RecaulkPatch KEXT_SRC="$MAVERICKS_ROOT/src/kpatch" \
   sh "$SELF/build-kext.sh" "$OUT/kpatch" >&2
