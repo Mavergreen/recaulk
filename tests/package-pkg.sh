@@ -102,23 +102,26 @@ need 'usr/local/mavergreen/recaulk/share/recaulk/system-overrides.txt'
 need 'usr/local/mavergreen/recaulk/share/recaulk/dlsym-backfills.txt'
 need 'Library/Application Support/Mavergreen/recaulk-updater.app/Contents/Resources/recaulk-updater.icns'
 need 'Library/LaunchAgents/dev.mavergreen.recaulk-updatecheck.plist'
-# spec: README.md "The kernel back-fill kext" -- the pkg installs RecaulkKPI.kext where 10.9 loads third-party kexts,
-#       root-owned and writable only by root (kextd refuses anything else), with this release as CFBundleVersion
-need 'Library/Extensions/RecaulkKPI.kext/Contents/Info.plist'
-need 'Library/Extensions/RecaulkKPI.kext/Contents/MacOS/RecaulkKPI'
-# platform: -n prints ids, since Linux's group database names gid 0 root where 10.9's names it wheel
-kmodes="$(cpio -itvn < "$tmp/payload.cpio" 2>/dev/null | grep 'Library/Extensions/RecaulkKPI.kext' | awk '{ print $1, $3, $4, $NF }' | LC_ALL=C sort -k4)"
-printf '%s\n' "$kmodes" | awk '$2 != "0" || $3 != "0" { bad = 1 } END { exit bad }' \
-  || { echo "FAIL: the kext is not root:wheel in the payload: $kmodes"; exit 1; }
-printf '%s\n' "$kmodes" | awk '$1 ~ /^.....w/ || $1 ~ /^........w/ { bad = 1 } END { exit bad }' \
-  || { echo "FAIL: the kext has a group- or world-writable entry in the payload: $kmodes"; exit 1; }
-kver="$(sed -n '/<key>CFBundleVersion<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$tmp/files/Library/Extensions/RecaulkKPI.kext/Contents/Info.plist")"
-[ "$kver" = 2610.5.1 ] || { echo "FAIL: the packaged kext's CFBundleVersion is '$kver', not 2610.5.1 (release 20261005.1)"; exit 1; }
-grep -q 'Library/Extensions/RecaulkKPI.kext' "$tmp/files/usr/local/mavergreen/recaulk/mavergreen.plist" \
-  || { echo "FAIL: the manifest's outside list lacks the kext, so uninstall would leave it"; exit 1; }
-# spec: README.md "The kernel back-fill kext" -- RecaulkKPI.kext is the only kext, and nothing loads it at boot
-others="$(cpio -it < "$tmp/payload.cpio" 2>/dev/null | grep -E 'Library/(LaunchDaemons|Extensions/)' | grep -v 'Library/Extensions/RecaulkKPI\.kext' || :)"
-[ -z "$others" ] || { echo "FAIL: the pkg installs a kext or LaunchDaemon besides RecaulkKPI.kext: $others"; exit 1; }
+# Both libraries are package-only, independently recorded for uninstall.
+need 'usr/local/mavergreen/recaulk/include/recaulk/kpatch.h'
+cmp src/kpatch/kpatch.h "$tmp/files/usr/local/mavergreen/recaulk/include/recaulk/kpatch.h"
+for name in RecaulkKPI RecaulkPatch; do
+  need "Library/Extensions/$name.kext/Contents/Info.plist"
+  need "Library/Extensions/$name.kext/Contents/MacOS/$name"
+  test -x "$tmp/files/Library/Extensions/$name.kext/Contents/MacOS/$name" || exit 1
+  # platform: -n prints ids, since Linux's group database names gid 0 root where 10.9's names it wheel
+  kmodes="$(cpio -itvn < "$tmp/payload.cpio" 2>/dev/null | grep -F "Library/Extensions/$name.kext" | awk '{ print $1, $3, $4, $NF }' | LC_ALL=C sort -k4)"
+  printf '%s\n' "$kmodes" | awk '$2 != "0" || $3 != "0" { bad = 1 } END { exit bad }' \
+    || { echo "FAIL: the kext is not root:wheel in the payload: $kmodes"; exit 1; }
+  printf '%s\n' "$kmodes" | awk '$1 ~ /^.....w/ || $1 ~ /^........w/ { bad = 1 } END { exit bad }' \
+    || { echo "FAIL: the kext has a group- or world-writable entry in the payload: $kmodes"; exit 1; }
+  kver="$(sed -n '/<key>CFBundleVersion<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$tmp/files/Library/Extensions/$name.kext/Contents/Info.plist")"
+  [ "$kver" = 2610.5.1 ] || { echo "FAIL: the packaged kext's CFBundleVersion is '$kver', not 2610.5.1 (release 20261005.1)"; exit 1; }
+  grep -qF "Library/Extensions/$name.kext" "$tmp/files/usr/local/mavergreen/recaulk/mavergreen.plist" \
+    || { echo "FAIL: the manifest's outside list lacks the kext, so uninstall would leave it"; exit 1; }
+done
+others="$(cpio -it < "$tmp/payload.cpio" 2>/dev/null | grep -E 'Library/(LaunchDaemons|Extensions/)' | grep -Ev 'Library/Extensions/Recaulk(KPI|Patch)\.kext(/|$)' || :)"
+[ -z "$others" ] || { echo "FAIL: the pkg installs a kext or LaunchDaemon besides the two libraries: $others"; exit 1; }
 # spec: README.md "The kernel back-fill kext" -- the postinstall rebuilds the kext caches, only on the boot volume
 post="$(cat "$tmp"/x/*.pkg/Scripts/postinstall 2>/dev/null || :)"
 [ -z "$post" ] && post="$(for s in "$tmp"/x/*.pkg/Scripts; do [ -d "$s" ] && (cd "$s" && cat postinstall 2>/dev/null); done)"

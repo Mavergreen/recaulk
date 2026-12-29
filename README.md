@@ -193,7 +193,7 @@ Each release also carries `recaulk-<version>-macos-x86_64.tar.gz`, listed in the
 installed tree under `recaulk-<version>/`: unpack it anywhere. It has no installer and no updater. Use it through
 its `bin/recaulk-config`, as in "How to use" above; the flags name the tree where you unpacked it.
 
-The kernel extension (RecaulkKPI) is not in the archive. It and the update check come only with the .pkg (see The
+The kernel extensions (RecaulkKPI and RecaulkPatch) and the update check come only with the .pkg (see The
 kernel back-fill kext).
 
 For a binary relinked with Drydock against a tree unpacked elsewhere, name the dylib by `@rpath` and give the binary
@@ -1281,6 +1281,12 @@ Mavergreen cctools' ld64, pinned in `components/cctools/version` and fetched int
 is shipyard's `build-kext.sh`, which Ringbuoy shares. Two builds are byte-identical, `LC_UUID` included.
 
 The fixes for the 10.9.5 kernel's own bugs are a separate product, [Ringbuoy](https://github.com/Mavergreen/ringbuoy).
+
+A second kext, `RecaulkPatch.kext`, is a library for kexts that change the running kernel. It stops every CPU, checks the bytes,
+writes all of a kext's changes or none, and can put them back. Nothing loads it by itself.
+The package places it in `/Library/Extensions`. Both the archive and the package supply
+`include/recaulk/kpatch.h`. Restart after updating a library already in use. Until then, its previous version stays loaded.
+[docs/kernel-patch-library.md](docs/kernel-patch-library.md) says how it works and what a kext that uses it must do.
 
 ## Licences
 
