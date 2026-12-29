@@ -1090,3 +1090,21 @@ Running the control portion of `tests/electron/accept-c.sh` with the
 full test executable confirmed that diagnostic on Linux and status
 70 under Guard Malloc on Mavericks. The 25 groups were not rerun
 locally for this change.
+
+### Run C with the sanitizer control fix
+
+[Run 52460838128](https://github.com/Mavergreen/recaulk/actions/runs/52460838128/job/162293000198)
+at `dc4dca4` passed 200 host-independent suites, 592 probe tests, C
+acceptance including the sanitizer control, and the 17 loader observation
+tests. In the Linux build log, `grep -E 'probes-verify OK|accept-c OK|EHImage.c:169' LOG`
+also shows where the Node facts check stopped. GCC rejected the empty
+translation unit in `EHImage.c` under `-Werror=pedantic`. The guest
+did not start.
+
+The native reader portion of `sh tests/electron/node-facts.sh` in a
+network-isolated Debian container with GCC 14.2 reproduced the error.
+Compiling just the portable sources there passed all 60 reader checks
+using the pinned Node package's embedding.json. The Apple builds
+still include EHImage.c. On Mavericks the full script reported
+`node-facts OK (77 checks)`. The Linux cross-build with this change
+remains UNVERIFIED.
