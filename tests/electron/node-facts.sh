@@ -36,12 +36,14 @@ if [ "$(uname -s)" = Darwin ] && [ "${release%%.*}" = 13 ]; then here=yes; fi
 apple="--no-default-config --target=x86_64-apple-macos10.9 -isysroot $SDKROOT"
 lld="-fuse-ld=lld --ld-path=$CL/ld64.lld"
 strict="-std=c99 -O1 -Wall -Wextra -Werror -pedantic -I$L -I$C"
-parts="$L/EHNodeFacts.c $L/EHImage.c $C/EHJSON.c"
+reader="$L/EHNodeFacts.c $C/EHJSON.c"
+# EHImage.c is empty off Apple platforms. The cross-built core always needs it.
+apple_parts="$reader $L/EHImage.c"
 # shellcheck disable=SC2086
 if [ "$(uname -s)" = Darwin ]; then
-  "$CC" $apple $strict $lld "$U/node_facts.c" $parts -framework CoreFoundation -o "$D/node_facts"
+  "$CC" $apple $strict $lld "$U/node_facts.c" $apple_parts -framework CoreFoundation -o "$D/node_facts"
 else
-  cc $strict "$U/node_facts.c" $parts -o "$D/node_facts"
+  cc $strict "$U/node_facts.c" $reader -o "$D/node_facts"
 fi
 
 E="$N/node24/share/node/embedding.json"
@@ -148,7 +150,7 @@ flags="$(tr '\n' ' ' < "$D/flags")"
 # shellcheck disable=SC2086
 core() {   # core NAME LIBCXX-RPATH [LIBNODE-DIR]: a core that finds libc++ in LIBCXX-RPATH, and libnode in LIBNODE-DIR
   lib="${3:-$N/node24/lib}"
-  for part in $parts; do "$CC" $apple $strict -fvisibility=hidden -c "$part" -o "$D/$(basename "$part" .c).o"; done
+  for part in $apple_parts; do "$CC" $apple $strict -fvisibility=hidden -c "$part" -o "$D/$(basename "$part" .c).o"; done
   "$CXX" $apple $flags -O1 -Wall -Wextra -Werror -fvisibility=hidden -isystem "$N/node24/include/node" -I"$L" \
     -c "$U/node_facts_core.cc" -o "$D/core.o"
   "$CXX" $apple $lld -nostdlib++ -dynamiclib -install_name "@rpath/$1" -o "$D/$1" "$D/core.o" "$D/EHNodeFacts.o" "$D/EHImage.o" "$D/EHJSON.o" \
