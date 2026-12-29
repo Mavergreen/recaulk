@@ -1819,8 +1819,8 @@ static const EHCase kCases[] = {
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 
 int main(int argc, char **argv) {
-    programPath = argv[0];
     leaveNoCrashReport();
+    programPath = argv[0];
     if (argc >= 2 && !strcmp(argv[1], "--guest-paste")) {
         if (argc != 3 || !pasteGuest() || (strcmp(argv[2], "command") && strcmp(argv[2], "menu"))) return 2;
         alarm(90);
