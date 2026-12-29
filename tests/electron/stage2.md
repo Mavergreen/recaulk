@@ -1108,3 +1108,20 @@ using the pinned Node package's embedding.json. The Apple builds
 still include EHImage.c. On Mavericks the full script reported
 `node-facts OK (77 checks)`. The Linux cross-build with this change
 remains UNVERIFIED.
+
+### Run C with the portable Node reader
+
+[Run 52489284470](https://github.com/Mavergreen/recaulk/actions/runs/52489284470/job/162383914988)
+at `8b13741` passed the Linux Node reader and cross-build. In the build
+log, `grep -E 'node-facts OK|probes-verify OK|accept-c OK|sdk-declarations-source OK' LOG`
+gave 62 Node checks, 592 verifier tests and both other checks OK.
+The build stopped at release notes. The snapshot's copy of
+`electron-interface-agreed` had 31 words where the limit was 30.
+Mavericks was skipped.
+
+In a temporary copy, `sh tests/release-notes-sentences.sh` from
+`d290e27` reproduced the failure. Using that commit's sentence gave
+`release-notes-sentences OK`. With a stand-in archive containing the
+expected top directory, the workflow's `release-notes.sh` command wrote
+`dist/RELEASE_NOTES.md` for 20261228.1. That check covers local note
+generation only.
