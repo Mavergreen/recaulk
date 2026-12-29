@@ -38,7 +38,7 @@ T="recaulk-$V"
 tar -tzf "$A" | sed 's|/$||' | LC_ALL=C sort > "$tmp/list"
 for f in lib/libRecaulkSystem.dylib lib/libRecaulkObjC.dylib lib/librecaulk.a lib/stand-in/libRecaulkAppKit.dylib \
          bin/recaulk-config \
-         bin/recaulk-materialize share/recaulk/version share/sdk-metadata/recipes.json; do
+         bin/recaulk-materialize share/recaulk/version share/recaulk/kernel/kpatch.h share/sdk-metadata/recipes.json; do
   grep -qxF "$T/$f" "$tmp/list" || fail "the archive lacks $T/$f"
 done
 # spec: README.md "The kernel back-fill kext" -- the kext and the manifest are the pkg's alone: they

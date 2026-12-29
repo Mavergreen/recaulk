@@ -33,7 +33,9 @@ rm -rf "${SA:?}" "${STAGE:?}"
 rm -f "$OUT"/recaulk-*.pkg "$OUT"/recaulk-*-macos-*.tar.gz "$OUT"/build-info-*.txt
 mkdir -p "$SA/usr/local/mavergreen"
 cp -pR "$BUILD/stage/usr/local/mavergreen/recaulk" "$TREE"
-install -m 644 "$MAVERICKS_ROOT/src/kpatch/kpatch.h" "$TREE/include/recaulk/kpatch.h"
+# spec: docs/kernel-patch-library.md -- the kernel interface stays off the application include path
+mkdir -p "$TREE/share/recaulk/kernel"
+install -m 644 "$MAVERICKS_ROOT/src/kpatch/kpatch.h" "$TREE/share/recaulk/kernel/kpatch.h"
 recaulk_tools
 
 # spec: README.md "Materializing an SDK view" -- built here, where the release's VERSION is known, since its stamp

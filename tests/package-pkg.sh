@@ -103,8 +103,9 @@ need 'usr/local/mavergreen/recaulk/share/recaulk/dlsym-backfills.txt'
 need 'Library/Application Support/Mavergreen/recaulk-updater.app/Contents/Resources/recaulk-updater.icns'
 need 'Library/LaunchAgents/dev.mavergreen.recaulk-updatecheck.plist'
 # spec: INGREDIENTS.md -- Both libraries are package-only, independently recorded for uninstall.
-need 'usr/local/mavergreen/recaulk/include/recaulk/kpatch.h'
-cmp src/kpatch/kpatch.h "$tmp/files/usr/local/mavergreen/recaulk/include/recaulk/kpatch.h"
+[ ! -e "$tmp/files/usr/local/mavergreen/recaulk/include/recaulk/kpatch.h" ] || { echo 'FAIL: kernel header on application path'; exit 1; }
+need 'usr/local/mavergreen/recaulk/share/recaulk/kernel/kpatch.h'
+cmp src/kpatch/kpatch.h "$tmp/files/usr/local/mavergreen/recaulk/share/recaulk/kernel/kpatch.h"
 for name in RecaulkKPI RecaulkPatch; do
   need "Library/Extensions/$name.kext/Contents/Info.plist"
   need "Library/Extensions/$name.kext/Contents/MacOS/$name"

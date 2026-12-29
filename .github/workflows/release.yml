@@ -431,7 +431,7 @@ jobs:
             fi
             sudo installer -pkg "dist/recaulk-$RECAULK_VERSION.pkg" -target /
             /usr/local/bin/mavergreen check
-            cmp src/kpatch/kpatch.h /usr/local/mavergreen/recaulk/include/recaulk/kpatch.h
+            cmp src/kpatch/kpatch.h /usr/local/mavergreen/recaulk/share/recaulk/kernel/kpatch.h
             for name in RecaulkKPI RecaulkPatch; do
               contents="/Library/Extensions/$name.kext/Contents"
               test -x "$contents/MacOS/$name"

@@ -1285,7 +1285,7 @@ The fixes for the 10.9.5 kernel's own bugs are a separate product, [Ringbuoy](ht
 A second kext, `RecaulkPatch.kext`, is a library for kexts that change the running kernel. It stops every CPU, checks the bytes,
 writes all of a kext's changes or none, and can put them back. Nothing loads it by itself.
 The package places it in `/Library/Extensions`. Both the archive and the package supply
-`include/recaulk/kpatch.h`. Restart after updating a library already in use. Until then, its previous version stays loaded.
+`share/recaulk/kernel/kpatch.h`. Restart after updating a library already in use. Until then, its previous version stays loaded.
 [docs/kernel-patch-library.md](docs/kernel-patch-library.md) says how it works and what a kext that uses it must do.
 
 ## Licences

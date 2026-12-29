@@ -2,6 +2,8 @@
 
 `RecaulkPatch.kext` (`dev.mavergreen.recaulk.patch`) is a library for other kexts that change the running 10.9 kernel. Nothing
 loads it by itself: a kext that names it in `OSBundleLibraries` does. `src/kpatch/kpatch.h` is its interface.
+The installer and both developer archives place it under `share/recaulk/kernel/kpatch.h` in the product tree.
+Only kernel clients should add that directory to their include path.
 
 `kp_resolve` gives a kext the running addresses of the kernel symbols it names, the kernel's slide and
 UUID, and the bounds of its text and data. It reads them from `/mach_kernel`, checks that file against the running kernel, and

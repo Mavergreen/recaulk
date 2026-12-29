@@ -21,7 +21,7 @@ cmp -s "$t1" "$t2" || bad "two packings of one tree differ"
 tar -tzvf "$t1" > "$d/list"
 P=opt/mavergreen/recaulk
 for f in bin/recaulk-materialize share/sdk-metadata/recipes.json share/sdk-metadata/profiles.json lib/librecaulk.a \
-         lib/librecaulk-objc.a lib/librecaulk-dlsym.a include/recaulk/MacportsLegacySupport.h share/recaulk/notices.tsv share/recaulk/dlsym-backfills.txt; do
+         lib/librecaulk-objc.a lib/librecaulk-dlsym.a include/recaulk/MacportsLegacySupport.h share/recaulk/kernel/kpatch.h share/recaulk/notices.tsv share/recaulk/dlsym-backfills.txt; do
   grep -q " $P/$f\$" "$d/list" || bad "the tarball lacks $P/$f"
 done
 grep -q " $P/lib/librecaulk-cxxabi-exports.a\$" "$d/list" && bad "the tarball carries librecaulk-cxxabi-exports.a, grandfathered in the .pkg alone"
@@ -31,6 +31,7 @@ awk '{ print $NF }' "$d/list" | grep -v "^$P/" | grep -v '^opt/$\|^opt/mavergree
 awk '{ print $2 }' "$d/list" | grep -v '^0/0$' && bad "an entry is not owned by 0/0"
 grep " $P/bin/recaulk-materialize\$" "$d/list" | grep -q '^-rwxr-xr-x' || bad "bin/recaulk-materialize is not 0755"
 mkdir "$d/x" && tar -xzf "$t1" -C "$d/x"
+cmp src/kpatch/kpatch.h "$d/x/$P/share/recaulk/kernel/kpatch.h" || bad "the kernel header differs"
 RM="$d/x/$P/bin/recaulk-materialize"
 file "$RM" | grep -q 'statically linked' || bad "recaulk-materialize is not static: $(file "$RM")"
 [ "$("$RM" --version)" = "recaulk-materialize 20261124.9" ] || bad "it says $("$RM" --version)"
