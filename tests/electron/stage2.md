@@ -1034,3 +1034,19 @@ non-loopback HTTP control remain UNVERIFIED.
 `sh tests/electron/core-build.sh` passed 18 tests including rejection
 outside the fresh guest and checked the production core for test names.
 The strict Objective-C compatibility check remains separate.
+
+### Run C first dispatch
+
+[Run 52411638153](https://github.com/Mavergreen/recaulk/actions/runs/52411638153/job/162125072309)
+at `b1c2769` stopped on Linux before the guest. The version check and
+library builds passed. In the build job log, `grep -c 'PASS tests/' LOG`
+gave 199. The only line matching `FAIL tests/` named
+`tests/no-crash-reports.sh`. The runner reported 200 host-independent
+suites. No Run C guest observations were made.
+
+Locally, `sh tests/no-crash-reports.sh` reproduced the failure in
+`wk_bridge.m`. Its main saved the executable path before installing
+the fault handlers. Moving that assignment after `leaveNoCrashReport()`
+gave `no-crash-reports OK` with the same check. The probe build's CMake
+configuration with `--build BUILD --target wk_bridge` produced
+`Built target wk_bridge`. The guest paste cases have yet to run.
