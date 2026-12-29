@@ -1125,3 +1125,50 @@ In a temporary copy, `sh tests/release-notes-sentences.sh` from
 expected top directory, the workflow's `release-notes.sh` command wrote
 `dist/RELEASE_NOTES.md` for 20261228.1. That check covers local note
 generation only.
+
+### First Run C guest results
+
+[Run 52497599964](https://github.com/Mavergreen/recaulk/actions/runs/52497599964)
+on `a5a6da7` passed the Linux build, fixture comparison and macOS tier.
+The snapshot used the release-note sentence from `d290e27`. Linux job
+162413297852 reported 200 host-independent suites, 592 probe tests,
+`accept-c OK`, 62 Node checks and successful release-note generation.
+The [fresh-user job](https://github.com/Mavergreen/recaulk/actions/runs/52497599964/job/162428840819)
+failed. Publication and retry were skipped.
+
+Replaying `python3 -B electron/tests/stage2/verify_final.py LOG` on
+the unwrapped job log gave `stage2-final: FAIL`. The fresh user and
+network filter passed. So did the loader, bad receipts, mixed-content
+setting, both cross-app directions, relaunch, compatibility bump,
+named stores through the engine and converted apps, page process
+death, history restoration and the closed-view check. Keychain
+isolation remains blocked on signing.
+
+Both window-open classes passed for both Electron versions. All six
+browser-window comparisons were incomplete. Calling `verify_final.read`
+on the same log gave complete fragments and no duplicates. Counting
+`final_cells.fixture` results with the same references, adjusted inputs
+and differences as `final_cells.judge` gave the following breakdown.
+Absent rows count as missing here and make their cell incomplete.
+
+| Electron | Passed | Incomplete controls | Missing | Total |
+| --- | ---: | ---: | ---: | ---: |
+| 28.3.3 | 34 | 3 | 5 | 42 |
+| 44.12.2 | 35 | 3 | 4 | 42 |
+
+- All six permission controls recorded `silent` and handler asked
+  `false`. All six insecure-content launches exited 124 with no answer.
+  The log cannot locate the timeout. The separate plist check passed.
+- `grep 'fixture unavailable' LOG` also showed three directory-not-empty
+  errors during cleanup. These affected 28 A1 closed-document, 28 A3
+  page-prompt and 44 A1 cross-origin. No verdict follows for those rows.
+- `grep 'CASE .* FAIL' LOG` showed WebKit1 waiting ten seconds for
+  a cookie change in both timing modes. The WK scheme test got
+  `application/octet-stream` for answer.css where it expected `text/css`.
+  Both paste children failed the document focus check. File-page fetch
+  remained a reported partial case.
+- The WebKit1 baseline reported `ERR_FAILED (-2) loading 'about:blank'`
+  before hitting its 900-second timeout. The guest judge reported
+  `webkit1-suites: INCOMPLETE timeout`. The 241-check baseline is open.
+
+These results do not qualify any new production class for enforcement.
