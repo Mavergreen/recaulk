@@ -384,10 +384,12 @@ int main(int count, char **arguments) {
     catchFaults();
     // reads the byte after a block, which whatever watches the readers must see
     if (count == 2 && !strcmp(arguments[1], "--read-past")) {
-        volatile char *p = malloc(31);
+        // Read through a runtime pointer. With a known allocation GCC 14
+        // reports the object size before ASan can check the heap boundary.
+        volatile char *volatile p = malloc(31);
         if (!p) return 3;
         p[0] = 1;
-        return p[29 + count] & 0;
+        return p[31] & 0;
     }
     char *line = NULL, why[200];
     size_t room = 0;
