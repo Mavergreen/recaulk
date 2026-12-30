@@ -59,6 +59,11 @@ class WithProgram(unittest.TestCase):
 
 
 class OneFixture(WithProgram):
+    def test_genuine_mixed_target(self):
+        body = "assert args['mixedTarget'] == 'interface'; say()"
+        self.assertEqual(self.fixture(body, slug='browser-window-insecure-content')['verdict'], 'holds')
+        self.assertEqual(self.fixture("assert 'mixedTarget' not in args; say()")['verdict'], 'holds')
+
     def test_complete(self):
         self.assertEqual(self.fixture('say()')['verdict'], 'holds')
         self.assertEqual(self.fixture("print('other output'); say()")['verdict'], 'holds')

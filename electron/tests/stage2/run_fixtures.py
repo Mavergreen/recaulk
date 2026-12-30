@@ -312,6 +312,8 @@ class Runner:
         if slug.endswith('-insecure-content'):
             certificate(scratch)
         words = ['port=%d' % free_port(), 'token=%s' % uuid.uuid4().hex, 'data=%s' % data, 'scratch=%s' % scratch]
+        if slug == 'browser-window-insecure-content':
+            words.append('mixedTarget=interface')
         for step in range(1, launches + 1):
             left = self.end - self.clock()
             if left <= 0:

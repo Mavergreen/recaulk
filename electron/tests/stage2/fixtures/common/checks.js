@@ -3,7 +3,7 @@
 //       the function that run.js calls. A window with a preload is asked through its bridge too
 const { session } = require('electron');
 const path = require('path');
-const { serve } = require('./server.js');
+const { serve, ownAddress } = require('./server.js');
 const { ask, child, ipc, open, until, wait } = require('./windows.js');
 
 const NOTHING = { cookie: null, localStorage: null, indexedDB: null };
@@ -240,9 +240,14 @@ exports.insecureContent = (prefs) => async (r, { scratch }) => {
   session.defaultSession.setCertificateVerifyProc((_request, answer) => answer(0));
   const secure = await serve({ secure: { key: fs.readFileSync(path.join(scratch, 'key.pem')),
     cert: fs.readFileSync(path.join(scratch, 'cert.pem')) } });
-  const insecure = await serve();
+  const targets = process.argv.filter((arg) => arg.startsWith('mixedTarget='));
+  if (targets.length !== 1 || !['mixedTarget=dotted', 'mixedTarget=interface'].includes(targets[0]))
+    throw new Error('missing or unknown mixed target');
+  const dotted = targets[0] === 'mixedTarget=dotted';
+  const insecure = await serve(dotted ? {} : { host: ownAddress() });
+  const origin = dotted ? `http://localhost.:${insecure.port}` : insecure.origin;
   const site = await serve();
-  const at = (file) => JSON.stringify(`http://localhost.:${insecure.port}/${file}`);
+  const at = (file) => JSON.stringify(`${origin}/${file}`);
   const win = await open(page(secure), prefs.window);
   r.control('the page is secure', await ask(win, 'isSecureContext && location.protocol'), 'https:');
   await ask(win, `checks.load('script', ${at('insecure.js')})`);
@@ -254,6 +259,11 @@ exports.insecureContent = (prefs) => async (r, { scratch }) => {
   await ask(plain, `checks.load('script', ${at('insecure.js')})`);
   r.control('the same script in an insecure page', await ask(plain, 'typeof insecureRan'), 'boolean');
   r.control('the same fetch in an insecure page', await ask(plain, `checks.read(${at('open')})`), 'open');
+  // Visit the target after counting requests from the secure page.
+  const address = `${origin}/page.html`;
+  const target = await open(address, prefs.window);
+  r.control('the target is insecure', await ask(target,
+    `location.href === ${JSON.stringify(address)} && isSecureContext === false`), true);
 };
 
 exports.partition = (prefs) => async (r) => {
