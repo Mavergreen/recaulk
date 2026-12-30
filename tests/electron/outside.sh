@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: host-agnostic -- clang22 builds the host's files for 10.9 on any host, and nothing is run
+# platform: host-agnostic -- clang22 builds the host's files for 10.9 on any host, and 10.9 alone runs the cookie guard
 # spec: electron/tests/unit/outside.py -- each call of the host's that shows, starts or changes something outside a test is stood in
 #       for, or listed with a reason, and each test program that links the host takes the stand-ins. A planted one is found.
 #   usage: sh tests/electron/outside.sh
@@ -28,6 +28,12 @@ check() {     # check UNIT-DIR OBJECT...
 
 mkdir "$D/host" "$D/planted" "$D/unit"
 compile "$U/outside.m" "$D/outside.o"
+compile "$U/guards/cookie.m" "$D/cookie.o"
+if [ "$(uname -s)" = Darwin ] && [ "$(uname -r | cut -d. -f1)" = 13 ]; then
+  "$CL/bin/clang" --no-default-config --target=x86_64-apple-macos10.9 -isysroot "$SDK" -fuse-ld=lld --ld-path="$CL/bin/ld64.lld" \
+    "$D/cookie.o" -o "$D/cookie" -framework Cocoa -framework Carbon -framework IOKit -framework Security
+  HOME="$D" CFFIXED_USER_HOME="$D" "$D/cookie"
+fi
 n=0
 for f in "$H"/*.m; do
   name="${f##*/}"
