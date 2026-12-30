@@ -407,7 +407,9 @@ static NSDictionary *rulesOf(NSString *kind) {
 
 - (void)completeHeld {
     NSArray *held = [[_held copy] autorelease];
-    for (void (^once)(id) in held) once(nil);
+    for (void (^once)(id) in held) {
+        once(nil);
+    }
 }
 
 - (void)didCommitURL:(NSString *)url {
@@ -490,7 +492,9 @@ static NSDictionary *rulesOf(NSString *kind) {
 
 - (EHFrameRef *)refuse:(NSString *)kind token:(NSString *)token {
     NSString *origin = nil;
-    for (NSArray *dead in _dead) if ([dead[0] isEqual:token]) origin = dead[1];
+    for (NSArray *dead in _dead) {
+        if ([dead[0] isEqual:token]) origin = dead[1];
+    }
     if (!origin && _ended) origin = _ended->origins[token];
     NSDictionary *rules = rulesOf(kind);
     NSLog(@"[host] view %ld: a message was refused: %@", (long)_viewId, rules ? kind : @"of no known kind");
@@ -511,7 +515,9 @@ static NSDictionary *rulesOf(NSString *kind) {
     NSString *token = message[@"t"], *said = message[@"k"];
     NSDictionary *rules = rulesOf(said);
     if (![token isKindOfClass:[NSString class]] || !rules) return [self refuse:nil token:nil];
-    for (NSString *key in @[@"c", @"a"]) if (message[key] && ![message[key] isKindOfClass:[NSString class]]) return [self refuse:said token:nil];
+    for (NSString *key in @[@"c", @"a"]) {
+        if (message[key] && ![message[key] isKindOfClass:[NSString class]]) return [self refuse:said token:nil];
+    }
     if (message[@"id"] && ![message[@"id"] isKindOfClass:[NSNumber class]]) return [self refuse:said token:nil];
 
     BOOL late = !(_current && _current->origins[token]);

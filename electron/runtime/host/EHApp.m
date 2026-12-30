@@ -172,8 +172,9 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 }
 
 - (id<EHEngineView>)pageInView:(NSView *)view {
-    for (EHWindow *window in [_windows allValues])
+    for (EHWindow *window in [_windows allValues]) {
         if ([[window page] view] == view) return [window page];
+    }
     return nil;
 }
 
@@ -542,8 +543,9 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     if ([method isEqualToString:@"session.setPreloads"]) {
         if (!_sessionPreloads) _sessionPreloads = [[NSMutableDictionary alloc] init];
         _sessionPreloads[partitionOf(payload)] = payload[@"scripts"] ?: @[];
-        for (EHWindow *window in [_windows allValues])
+        for (EHWindow *window in [_windows allValues]) {
             if ([[window partition] isEqual:partitionOf(payload)]) [self givePreloadsTo:window];
+        }
         return [NSNull null];
     }
     if ([method isEqualToString:@"process.accept"]) return [self acceptProcess:payload];
@@ -961,7 +963,9 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         [order addObject:@(defaultId)];
         for (NSUInteger i = 0; i < [buttons count]; i++)
             if ((NSInteger)i != defaultId) [order addObject:@(i)];
-        for (NSNumber *index in order) [alert addButtonWithTitle:buttons[[index unsignedIntegerValue]]];
+        for (NSNumber *index in order) {
+            [alert addButtonWithTitle:buttons[[index unsignedIntegerValue]]];
+        }
         NSInteger cancelId = payload[@"cancelId"] ? [payload[@"cancelId"] integerValue] : -1;
         if (cancelId >= 0 && cancelId < (NSInteger)[buttons count]) {
             NSUInteger slot = [order indexOfObject:@(cancelId)];
@@ -1005,7 +1009,9 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         [self applyDialogOptions:payload toPanel:panel];
         NSMutableArray *paths = [NSMutableArray array];
         BOOL ok = [self runPanel:panel forPayload:payload] == NSFileHandlingPanelOKButton;
-        if (ok) for (NSURL *url in [panel URLs]) [paths addObject:[url path]];
+        if (ok) for (NSURL *url in [panel URLs]) {
+            [paths addObject:[url path]];
+        }
         return @{@"canceled": @(!ok), @"filePaths": paths};
     }
     if ([method isEqualToString:@"dialog.showSaveDialog"]) {
@@ -1803,8 +1809,9 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     // --- screen ---
     if ([method isEqualToString:@"screen.getDisplays"]) {
         NSMutableArray *displays = [NSMutableArray array];
-        for (NSScreen *screen in [NSScreen screens])
+        for (NSScreen *screen in [NSScreen screens]) {
             [displays addObject:[self describeDisplay:screen]];
+        }
         return @{@"displays": displays,
                  @"primaryId": [[self describeDisplay:[[NSScreen screens] firstObject]] objectForKey:@"id"],
                  @"cursor": [self cursorPoint]};
@@ -2042,7 +2049,9 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
 
 - (void)screensChanged:(NSNotification *)notification {
     NSMutableArray *displays = [NSMutableArray array];
-    for (NSScreen *screen in [NSScreen screens]) [displays addObject:[self describeDisplay:screen]];
+    for (NSScreen *screen in [NSScreen screens]) {
+        [displays addObject:[self describeDisplay:screen]];
+    }
     [_mainProcess emit:@"screen.changed" payload:@{@"displays": displays}];
 }
 
@@ -2315,8 +2324,9 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     NSArray *patterns = _webRequestFilters[partition ?: @""][stage];
     if (!patterns) return NO;
     if (![patterns count]) return YES;          // no filter means every URL
-    for (NSString *pattern in patterns)
+    for (NSString *pattern in patterns) {
         if ([self pattern:pattern matchesURL:url]) return YES;
+    }
     return NO;
 }
 
@@ -2362,7 +2372,9 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 
 - (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download inView:(id<EHEngineView>)view {
     NSString *partition = nil;   // that of the window whose page began it
-    for (EHWindow *window in [_windows allValues]) if (view && [window page] == view) partition = [window partition];
+    for (EHWindow *window in [_windows allValues]) {
+        if (view && [window page] == view) partition = [window partition];
+    }
     if (download) [self registerDownload:download of:partition];
 }
 
