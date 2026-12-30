@@ -809,6 +809,10 @@ above. Each returned exit 1 with zero analysis errors.
 | `75033fc` with the runtime changes in `2da60db` | 6,080 | 651 | 4 |
 | `930a83d` | 6,113 | 618 | 4 |
 | `7b2afa1` | 6,131 | 600 | 4 |
+| `24d6926` | 6,134 | 600 | 4 |
+| `8aa4d64` | 6,145 | 589 | 4 |
+| `37dd693` | 6,170 | 564 | 4 |
+| `ac9d49b` | 6,194 | 540 | 4 |
 
 The build with the runtime changes in `2da60db` has four fewer sites
 than the preceding build and different machine code. Grouping
@@ -823,6 +827,21 @@ to EHChannel.m appeared in `strings core.dylib` and `otool -l` showed
 the literal section shifted by 16 bytes. With equal-length build paths,
 the 385,167 bytes of `__text` had the same SHA-256 across all three builds,
 `2ee02f258201fc0c6fe63682d022b32cf2297a840940475ad9fee309dd3b81d7`.
+
+On 2026-12-30 the same diagnostic commands bound 19 units in each
+of the last four builds. Comparing the 6,738 findings by address,
+function, selector and verdict, including repeated entries, showed
+60 changes from unresolved to supported. Keeping the dictionary type
+after a class check resolved 11 reads. Explicit loop bodies resolved
+40 enumeration calls. At nine more sites, the old source receipt had
+both a possible loop continuation and a message at the same location.
+The checker now identified that message. No private verdict changed.
+
+The SHA-256 of the 385,244 bytes in the Mach-O `__text` section matched
+in those four builds, `d3f0f86d4f0d08f1c8b869c46ff04e1c5a6e13678e55a0cc565764c4de262743`.
+Running `sh tests/electron/acceptance-host.sh` and
+`sh tests/electron/core-build.sh` at each of the three changes passed
+23 host and 19 core tests. Strict compatibility remains blocked.
 
 ### Launcher and receipt checks
 
@@ -1220,3 +1239,21 @@ These results do not qualify any new production class for enforcement.
   says it returned, with the fixture still responsible for its verdict.
   The leave marker separates window teardown. Real geolocation requests
   and mixed-content outcomes remain UNVERIFIED in this build.
+
+### Run C proxy lifetime check
+
+[Run 52782330839](https://github.com/Mavergreen/recaulk/actions/runs/52782330839)
+at `cf42958` stopped before Mavericks. Linux job 163374522194 ran 200
+host-independent suites. Only `tests/electron-worlds.sh` failed, in six
+proxy lifetime cases. On Node 24.24.0 the unchanged suite passed locally.
+Queuing 150 other finalizers before collection reproduced the six failures.
+The scheduling of finalizers in that Linux job remains UNVERIFIED.
+
+At `24d6926` the test checks the live proxy first, then yields between
+collection attempts for up to three seconds after dropping it.
+`sh tests/electron-worlds.sh` passed 306 tests. Three runs with the backlog
+passed all six cases each time. Holding the proxy deliberately still failed
+all six. The [next Linux job](https://github.com/Mavergreen/recaulk/actions/runs/52844626950/job/163586927073)
+at `4625429` passed the suite in eight seconds, all 200 host-independent
+suites, 596 verifier checks and C acceptance. This snapshot includes
+the lifetime test change alone over `cf42958`.
