@@ -359,8 +359,16 @@ inEveryOrder('a function whose proxy is gone is let go', async (order) => {
   await settle(); gc(); await settle(); gc(); await settle();
   assert.strictEqual(view.page('held()'), 1);
   view.page('held = null');
-  for (let i = 0; i < 10; i++) { gc(); await settle(); }
-  assert.strictEqual(view.preload('made.deref()'), undefined);
+  // The proxy's finalizer must run before another collection can free the original.
+  // Yield after each deref too, so our observation cannot keep the function alive.
+  const deadline = performance.now() + 3000;
+  do {
+    gc();
+    await settle();
+    if (view.preload('made.deref() === undefined')) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  } while (performance.now() < deadline);
+  assert.fail('the original function remained live after dropping its proxy');
 });
 
 inEveryOrder('executeInMainWorld and executeJavaScript run in the page', async (order) => {
