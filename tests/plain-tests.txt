@@ -44,6 +44,7 @@ tests/getaddrinfo-numeric-zero-test.sh
 tests/getsegmentdata-test.sh
 tests/half-float-own-builtins.sh
 tests/internal-names-hidden.sh
+tests/resolver-lifetime.sh
 tests/kext-core-test.sh
 tests/kpatch-apply-test.sh
 tests/kpatch-park-test.sh

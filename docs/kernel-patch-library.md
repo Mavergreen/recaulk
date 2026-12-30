@@ -59,3 +59,20 @@ have to wait for a restart. Without the library, or with one too old, the kext d
   under load, and the rules such a kext keeps. The ordinary guest run passes over it.
 - `tests/guest/kpatch-boot.sh`: on a disposable 10.9.5 guest restarted between its stages, that a LaunchDaemon's kext pulls the
   library in at boot, and what happens when the library is newer, older or missing.
+
+## Resolver lifetime
+
+Both RecaulkKPI and RecaulkPatch wait for a resolver result under a mutex.
+The worker signals completion while holding that mutex. Before releasing it,
+the worker must leave the extension for good. Otherwise a caller could finish
+and permit unload while the worker still needs its return instructions.
+
+The linked worker ends in a tail jump to the kernel's mutex unlock function.
+The waiter cannot reacquire the mutex until the worker has left extension
+code. This permits the kernel thread itself to finish later. RecaulkKPI keeps
+the local arrays in a separate function so their stack guard runs before the
+worker announces completion.
+
+The build checks this property with `build/check-resolver.awk` on both linked
+extensions. If a compiler changes the worker's control flow, inspect the new
+output before accepting it. `tests/resolver-lifetime.sh` exercises the check.

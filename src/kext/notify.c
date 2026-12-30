@@ -60,7 +60,9 @@ static lck_mtx_t *lock;
 #define RECAULK_KPI_KERNEL_PATH "/mach_kernel"
 #endif
 
-static int
+/* spec: docs/kernel-patch-library.md "Resolver lifetime" -- finish the stack guard
+   check for the local arrays before the worker publishes its result. */
+static __attribute__((noinline)) int
 resolve(vnode_notify_fn *out, uint64_t *slide_out, const char **why)
 {
 	struct rk_sym want[] = {
@@ -112,8 +114,7 @@ resolve_thread(void *arg, wait_result_t wr)
 	job.done = 1;
 	thread_wakeup((event_t)&job);
 	lck_mtx_unlock(lock);
-	/* Nothing after the unlock touches the kext's data, and kextd unloads it only after every kext linking it,
-	   which cannot happen before the caller this thread woke has returned. */
+
 }
 
 /* A-m4: resolution waits for root to be mounted (a prelinked or early load has none), runs once, under the
