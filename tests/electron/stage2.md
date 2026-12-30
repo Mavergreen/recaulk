@@ -1299,3 +1299,21 @@ stand-ins for `setCookie:` and `deleteCookie:` installed. At `af85545`,
 The counter checked the jar, domain, calling thread and exception cleanup.
 Only the disposable guest case may write its test cookies through to
 Foundation. That path still needs a guest measurement.
+
+### Dotted localhost in genuine Electron
+
+[Run 52857217930](https://github.com/Mavergreen/recaulk/actions/runs/52857217930)
+at `c0c2466` ran `electron/tests/stage2/run_fixtures.py --record`
+with visible permission windows and an HTTP target on `localhost.`.
+Both versions reported 110 runs, none incomplete, three unexpected
+differences and three undetected changes with protection disabled.
+The fuse-off questions completed. Download the records with
+`gh run download 52857217930 -n electron-genuine`.
+
+In the three browser-window classes on each version, both the protected
+and the unprotected pages executed the script and read `open`. The
+HTTP server saw `/insecure.js` and `/open` in both cases. This address
+cannot distinguish the two on those Electron versions. All six visible
+permission controls reported a call to the handler and error 1 on denial.
+The two no-handler answers still differed from the runtime policy as
+expected. These records were kept out of the acceptance references.
