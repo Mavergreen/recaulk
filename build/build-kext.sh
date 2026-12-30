@@ -16,3 +16,13 @@ cctools="$(sh "$SHIPYARD_SCRIPTS/fetch_cctools.sh" "$MAVERICKS_ROOT/components/c
 sh "$SHIPYARD_SCRIPTS/build-kext.sh" --name "${KEXT_NAME:-RecaulkKPI}" --src "${KEXT_SRC:-$MAVERICKS_ROOT/src/kext}" \
   --include "$MAVERICKS_ROOT/src/kext" --version "$VERSION" --version-macro RECAULK_KPI_VERSION \
   --clang22 "$CL" --cctools "$cctools" ${SDK:+--sdk "$SDK"} "$OUT" -- ${KEXT_CFLAGS:-}
+
+# spec: docs/kernel-patch-library.md "Resolver lifetime" -- check the actual linked worker, including compiler epilogues
+case "${KEXT_NAME:-RecaulkKPI}" in
+  RecaulkKPI) worker=_resolve_thread ;;
+  RecaulkPatch) worker=_kp_resolve_thread ;;
+  *) exit 0 ;;
+esac
+name="${KEXT_NAME:-RecaulkKPI}"
+"$OTOOL" -tvV "$OUT/$name.kext/Contents/MacOS/$name" > "$OUT/worker-disassembly.txt"
+LC_ALL=C awk -v worker="$worker" -f "$SELF/check-resolver.awk" "$OUT/worker-disassembly.txt"

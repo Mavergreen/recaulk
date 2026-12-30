@@ -20,8 +20,6 @@
 
 extern int printf(const char *, ...);
 extern int snprintf(char *, size_t, const char *, ...);
-/* platform: com.apple.kpi.unsupported exports delay (xnu-2422.115.4 osfmk/kern/clock.h, KERNEL_PRIVATE there) */
-extern void delay(int usec);
 
 static lck_grp_t *kp_grp;
 static lck_mtx_t *kp_call_lock;		/* held for the whole of a call */
@@ -199,9 +197,8 @@ kp_stop(void)
 	lck_mtx_unlock(kp_call_lock);
 	if (held)
 		return EBUSY;
-	/* the resolver thread wakes its caller while it still runs this kext's code (the unlock, its return); give it time
-	   to leave before the kext's memory goes */
-	delay(100 * 1000);
+	/* The waiter reacquires the completion lock only after the worker has left
+	   extension code. See docs/kernel-patch-library.md, Resolver lifetime. */
 	lck_mtx_free(kp_call_lock, kp_grp);
 	lck_mtx_free(kp_done_lock, kp_grp);
 	lck_grp_free(kp_grp);
