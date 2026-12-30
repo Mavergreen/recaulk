@@ -909,6 +909,8 @@ void wk_scheme_answers(void) {
     // What a page's fetch gets
     NSString *file = [gDirectory stringByAppendingPathComponent:@"answer.css"];
     CHECK([@"b {}" writeToFile:file atomically:NO encoding:NSUTF8StringEncoding error:NULL]);
+    NSString *mixed = [gDirectory stringByAppendingPathComponent:@"mixed.CsS"];
+    CHECK([@"b {}" writeToFile:mixed atomically:NO encoding:NSUTF8StringEncoding error:NULL]);
     value(view, @"window.said = []; window.ask = (path) => { fetch(path).then(async (r) => said.push([r.status, r.headers.get('content-type'), r.headers.get('x-a'), await r.text(), r.url].join('|')), () => said.push('failed')); }; ''");
     NSString *(^fetched)(NSDictionary *) = ^NSString *(NSDictionary *with) {
         value(view, @"said = []; ask('x'); ''");
@@ -921,6 +923,9 @@ void wk_scheme_answers(void) {
         {@{@"data": based(@"text"), @"statusCode": @404, @"mimeType": @"text/plain", @"headers": @{@"X-A": @"1"}}, @"404|text/plain|1|text|"},
         {@{@"data": based(@"text"), @"mimeType": @"text/plain", @"headers": @{@"content-type": @"text/x-own", @"x-a": @[@"1", @"2"], @"Content-Length": @"9"}}, @"200|text/x-own|1, 2|text|"},
         {@{@"path": file}, @"200|text/css||b {}|"},
+        {@{@"path": mixed}, @"200|text/css||b {}|"},
+        {@{@"path": file, @"mimeType": @"text/plain"}, @"200|text/plain||b {}|"},
+        {@{@"path": file, @"headers": @{@"content-type": @"text/x-own"}}, @"200|text/x-own||b {}|"},
         {@{}, @"200|text/html|||"},
         {@{@"redirect": @"unit://host/other"}, @"200|text/html||other|"},
         {@{@"redirect": served(@"page")}, nil},

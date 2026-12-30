@@ -132,6 +132,8 @@ static NSString *textIn(NSDictionary *response, NSString *key) {
 }
 
 - (NSString *)typeOfFile:(NSString *)path {
+    // Give stylesheets a stable type across system file associations. See tests/electron/stage2.md.
+    if ([[[path pathExtension] lowercaseString] isEqual:@"css"]) return @"text/css";
     CFStringRef kind = UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, (CFStringRef)[path pathExtension], NULL);
     NSString *type = kind ? [(NSString *)UTTypeCopyPreferredTagWithClass(kind, kUTTagClassMIMEType) autorelease] : nil;
     if (kind) CFRelease(kind);
