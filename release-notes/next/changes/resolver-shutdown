@@ -1,0 +1,1 @@
+Both RecaulkKPI and the new RecaulkPatch wait for the resolver to leave extension code before allowing the extension to unload.
