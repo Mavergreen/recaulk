@@ -1,5 +1,6 @@
 # platform: Python 2.7 and 3. Synthetic app output only.
 # spec: final_fixtures.py -- bind every step to the requested app, version and configuration.
+import errno
 import json
 import os
 import sys
@@ -37,6 +38,48 @@ class Fixtures(unittest.TestCase):
         driver.check_pin('browser-window-permission', [])
         for calls in ([], ['guest certificate mismatch'], ['guest certificate matched', 'guest certificate mismatch']):
             self.assertRaises(ValueError, driver.check_pin, slug, calls)
+
+    def simulate_cleanup(self, errors):
+        remove = driver.rmtree
+        self.attempts = []
+        def race(home):
+            self.attempts.append(home)
+            if errors:
+                code, child = errors.pop(0)
+                if code == errno.ENOENT and not child:
+                    remove(home)
+                raise OSError(code, os.strerror(code), os.path.join(home, child) if child else home)
+            remove(home)
+        driver.rmtree = race
+        try:
+            return self.run_one()
+        finally:
+            driver.rmtree = remove
+            if self.calls and os.path.exists(self.calls[0][0]):
+                self.addCleanup(remove, self.calls[0][0])
+
+    def test_late_writers_retry_only_cleanup(self):
+        data = self.simulate_cleanup([(errno.ENOTEMPTY, 'Library'), (errno.ENOTEMPTY, '')])
+        self.assertEqual(data['claims'], {'value': {'got': 2}})
+        self.assertEqual(data['controls'], {'value': {'got': 1}})
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.attempts, [self.calls[0][0]] * 3)
+        self.assertFalse(os.path.exists(self.calls[0][0]))
+
+    def test_disappearing_child_and_home(self):
+        self.simulate_cleanup([(errno.ENOENT, 'Library'), (errno.ENOENT, '')])
+        self.assertEqual(self.attempts, [self.calls[0][0]] * 2)
+        self.assertFalse(os.path.exists(self.calls[0][0]))
+
+    def test_permanent_cleanup_errors_fail_closed(self):
+        for code, count in ((errno.EACCES, 1), (errno.ENOTEMPTY, 4)):
+            self.calls = []
+            self.assertRaises(OSError, self.simulate_cleanup, [(code, '')] * 5)
+            self.assertEqual(len(self.attempts), count)
+
+    def test_cleanup_cannot_hide_invalid_answer(self):
+        self.change = lambda row: row.update(step=0)
+        self.assertRaises(ValueError, self.simulate_cleanup, [(errno.EACCES, '')])
 
     def test_relaunch(self):
         data = self.run_one()
