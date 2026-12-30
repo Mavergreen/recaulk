@@ -1257,3 +1257,45 @@ all six. The [next Linux job](https://github.com/Mavergreen/recaulk/actions/runs
 at `4625429` passed the suite in eight seconds, all 200 host-independent
 suites, 596 verifier checks and C acceptance. This snapshot includes
 the lifetime test change alone over `cf42958`.
+
+### Run C 52844626950 on 2026-12-30
+
+[The guest job](https://github.com/Mavergreen/recaulk/actions/runs/52844626950/job/163606003109)
+ran the fresh-user probes on `4625429`. Linux, the fixture comparison
+and the macOS tier passed. Replaying the job log with
+`python3 -B electron/tests/probes/judge.py LOG` gave `fresh-user: PASS`,
+`webkit1-suites: PASS` and `stage2-final: FAIL`. The WebKit1 comparison
+retains its known failed-load exception.
+
+`python3 -B electron/tests/stage2/verify_final.py LOG` now reported PASS
+for both paste paths. The log showed `CASE wk wk_scheme_answers PASS`.
+The loader, cross-app, named-store and four popup checks passed again.
+The Keychain check remains blocked on signing. Counting as in the first
+guest run, with the records from run 52160476272, gave these results.
+
+| Electron | Passed | Incomplete permission control | Missing mixed-content answer | Total |
+| --- | ---: | ---: | ---: | ---: |
+| 28.3.3 | 36 | 3 | 3 | 42 |
+| 44.12.2 | 36 | 3 | 3 | 42 |
+
+- `grep 'fixture-phase ' LOG` showed twelve location requests from the
+  page script and no geolocation delegate request. Each handler control
+  recorded `silent` and `false`. In facts run 52170335420 the visible
+  F12 denial control recorded `asked: true` and `denied`. The converted
+  windows were hidden. The effect of visibility remains UNVERIFIED.
+- All six HTTPS pages returned from script, fetch and image evaluation.
+  Each plain page finished navigation and returned from the script and
+  script-mark evaluations. Each then entered fetch with no result before
+  exit 124. The URL used a non-loopback address. These observations do
+  not identify the cause of the stall or qualify mixed content.
+- `grep 'cookie probe' LOG` showed Foundation policy 2 and zero matches
+  before, after and at completion of the write, in both timing modes.
+  The stand-in matched after each write. Both WebKit1 round trips failed.
+  The baseline session suite separately passed its cookie checks.
+
+In the test harness, restoring Foundation's shared jar still left the
+stand-ins for `setCookie:` and `deleteCookie:` installed. At `af85545`,
+`sh tests/electron/outside.sh` printed `cookie guard OK` on 10.9.5.
+The counter checked the jar, domain, calling thread and exception cleanup.
+Only the disposable guest case may write its test cookies through to
+Foundation. That path still needs a guest measurement.
