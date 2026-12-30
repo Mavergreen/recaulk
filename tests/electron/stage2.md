@@ -668,7 +668,8 @@ The override registers file paths before WebKit handles the paste.
 The analyzer left the `_close` calls unresolved. The count of private
 calls can change as receiver types become known.
 
-No additional exception is approved. File paste remains UNVERIFIED.
+Run C 52844626950 later passed both paths on Mavericks. The direct
+call still requires a decision. No additional exception is approved.
 Run C requires separate results for the editing command
 (`pasted_files_are_noted`) and the application menu
 (`menu_pasted_files_are_noted`). Each runs in its own process in the
@@ -916,8 +917,8 @@ the clear persisted and the other two stores retained their values.
 The verifier checks cookies, local storage, IndexedDB, caches and service
 workers against successful writes. Missing controls leave the relevant
 reads incomplete. The check also requires the same receipt across all five
-launches and observations for all 15 windows. Guest timing and persistence
-remain UNVERIFIED. HTTP credential clearing is outside this check.
+launches and observations for all 15 windows. Run C 52844626950 passed
+this check. HTTP credential clearing is outside its scope.
 
 ### Converted fixture apps
 
@@ -1268,7 +1269,10 @@ and the macOS tier passed. Replaying the job log with
 retains its known failed-load exception.
 
 `python3 -B electron/tests/stage2/verify_final.py LOG` now reported PASS
-for both paste paths. The log showed `CASE wk wk_scheme_answers PASS`.
+for both paste paths and both named-store checks. The menu and editing
+command each returned the exact path. The converted app passed all five
+launches, including the overlapping pair and the read after clearing.
+The log showed `CASE wk wk_scheme_answers PASS`.
 The loader, cross-app, named-store and four popup checks passed again.
 The Keychain check remains blocked on signing. Counting as in the first
 guest run, with the records from run 52160476272, gave these results.
