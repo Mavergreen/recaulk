@@ -1307,12 +1307,12 @@ Foundation. That path still needs a guest measurement.
 ### Dotted localhost in genuine Electron
 
 [Run 52857217930](https://github.com/Mavergreen/recaulk/actions/runs/52857217930)
-at `c0c2466` ran `electron/tests/stage2/run_fixtures.py --record`
+at `c0c2466` recorded answers from Electron 28.3.3 and 44.12.2
 with visible permission windows and an HTTP target on `localhost.`.
 Both versions reported 110 runs, none incomplete, three unexpected
 differences and three undetected changes with protection disabled.
 The fuse-off questions completed. Download the records with
-`gh run download 52857217930 -n electron-genuine`.
+`gh run download 52857217930 -R Mavergreen/recaulk`.
 
 In the three browser-window classes on each version, both the protected
 and the unprotected pages executed the script and read `open`. The
