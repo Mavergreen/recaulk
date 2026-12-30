@@ -1209,3 +1209,14 @@ These results do not qualify any new production class for enforcement.
   matching both after set and at completion. Guest Foundation storage
   remains UNVERIFIED. The paste tests now wait for document focus and
   recheck the native responder. Both built. Real paste remains guest-only.
+- `sh tests/electron/core-build.sh` initially showed no phase messages
+  for a windowless test page. All 19 checks passed after adding test
+  core diagnostics. Only the permission and insecure-content fixture
+  names select them. The check uses a synthetic page function, exercises
+  both names, rejects ambiguous selectors and checks the messages stay
+  on stderr. The production binary check excludes the phase marker.
+  Look for `fixture-phase` in the next guest log. A script, fetch or
+  image marker names the expression submitted for evaluation. A result
+  says it returned, with the fixture still responsible for its verdict.
+  The leave marker separates window teardown. Real geolocation requests
+  and mixed-content outcomes remain UNVERIFIED in this build.

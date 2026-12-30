@@ -5,6 +5,34 @@
 #import "EHWKPreferences.h"
 #import "EHIPCPayload+Wire.h"
 
+// Test core only. No script, address, result or permission details go to the guest log.
+#ifdef EH_FIXTURE_TRACE
+static void fixturePhase(const char *phase) {
+    NSString *fixture = nil;
+    for (NSString *arg in [[NSProcessInfo processInfo] arguments]) {
+        if (![arg hasPrefix:@"fixture="]) continue;
+        if (fixture) return;
+        fixture = arg;
+    }
+    if ([fixture isEqual:@"fixture=browser-window-insecure-content"] ||
+        [fixture isEqual:@"fixture=browser-window-permission"])
+        fprintf(stderr, "fixture-phase %s\n", phase);
+}
+
+static const char *fixtureExpression(NSString *script) {
+    if ([script isEqual:@"checks.where()"]) return "where";
+    if ([script isEqual:@"checks.allowed()"]) return "allowed";
+    if ([script isEqual:@"isSecureContext && location.protocol"]) return "secure-context";
+    if ([script hasPrefix:@"checks.load('script',"]) return "script";
+    if ([script hasPrefix:@"checks.load('img',"]) return "image";
+    if ([script hasPrefix:@"checks.read("]) return "fetch";
+    if ([script isEqual:@"typeof insecureRan"]) return "script-mark";
+    return "evaluate";
+}
+#else
+#define fixturePhase(phase) ((void)0)
+#endif
+
 typedef void (^EHWKAnswer)(id answer);
 
 static NSString *const kHandler = @"recaulk";
@@ -209,14 +237,25 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
     decisionHandler:(void (^)(WKNavigationResponsePolicy))handler {
     if (_view) [_view decideResponse:response answer:handler]; else handler(WKNavigationResponsePolicyCancel);
 }
-- (void)webView:(WKWebView *)page didStartProvisionalNavigation:(WKNavigation *)navigation { [_view started:navigation]; }
+- (void)webView:(WKWebView *)page didStartProvisionalNavigation:(WKNavigation *)navigation {
+    fixturePhase("navigation-start");
+    [_view started:navigation];
+}
 - (void)webView:(WKWebView *)page didReceiveServerRedirectForProvisionalNavigation:(WKNavigation *)navigation { [_view redirected:navigation]; }
-- (void)webView:(WKWebView *)page didCommitNavigation:(WKNavigation *)navigation { [_view committed:navigation]; }
-- (void)webView:(WKWebView *)page didFinishNavigation:(WKNavigation *)navigation { [_view finished:navigation]; }
+- (void)webView:(WKWebView *)page didCommitNavigation:(WKNavigation *)navigation {
+    fixturePhase("navigation-commit");
+    [_view committed:navigation];
+}
+- (void)webView:(WKWebView *)page didFinishNavigation:(WKNavigation *)navigation {
+    fixturePhase("navigation-finish");
+    [_view finished:navigation];
+}
 - (void)webView:(WKWebView *)page didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    fixturePhase("navigation-failure");
     [_view failed:navigation error:error];
 }
 - (void)webView:(WKWebView *)page didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    fixturePhase("navigation-failure");
     [_view failed:navigation error:error];
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)page { [_view processGone]; }
@@ -261,6 +300,7 @@ typedef NS_ENUM(NSInteger, EHWKLeaving) { EHWKStays, EHWKLeaves, EHWKReplaced, E
 }
 - (void)webView:(WKWebView *)page requestGeolocationPermissionForOrigin:(WKSecurityOrigin *)origin initiatedByFrame:(WKFrameInfo *)frame
     decisionHandler:(void (^)(WKPermissionDecision))handler {
+    fixturePhase("geolocation-request");
     if (_view) [_view decidePermission:@"geolocation" frame:frame answer:handler]; else handler(WKPermissionDecisionDeny);
 }
 - (void)webViewDidClose:(WKWebView *)page {
@@ -1545,8 +1585,10 @@ static NSString *const kEvaluate =
 
 - (void)evaluate:(NSString *)script inFrame:(EHFrameRef *)frame world:(EHWorld)world
       completion:(void (^)(EHIPCPayload *result, NSError *error))completion {
-    if ([self isGone:frame]) { completion(nil, pageIsGone()); return; }
+    fixturePhase(fixtureExpression(script));
+    if ([self isGone:frame]) { fixturePhase("error"); completion(nil, pageIsGone()); return; }
     EHWKAnswer once = [_bridge hold:^(id answer) {
+        fixturePhase([answer isKindOfClass:[NSString class]] ? "result" : "error");
         if ([answer isKindOfClass:[NSString class]]) completion([EHIPCPayload payloadWithWire:answer], nil);
         else completion(nil, answer ?: pageIsGone());
     }];
@@ -1661,7 +1703,10 @@ static NSString *const kEvaluate =
 }
 
 - (void)decidePermission:(NSString *)permission frame:(WKFrameInfo *)frame answer:(void (^)(WKPermissionDecision))answer {
-    EHWKAnswer once = [self hold:^(NSNumber *allow) { answer([allow boolValue] ? WKPermissionDecisionGrant : WKPermissionDecisionDeny); }];
+    EHWKAnswer once = [self hold:^(NSNumber *allow) {
+        fixturePhase("permission-decision");
+        answer([allow boolValue] ? WKPermissionDecisionGrant : WKPermissionDecisionDeny);
+    }];
     id<EHEngineViewDelegate> delegate = [self heldDelegate];
     if (delegate) [delegate view:self decidePermission:permission from:[self frameRef:frame] decision:^(BOOL allow) { once(@(allow)); }];
     else once(nil);
@@ -1745,6 +1790,7 @@ static const double kLeaveSeconds = 0.5;
     [self setAllowed:nil];
     // As Electron, which calls NotifyUserActivation here: WebKit asks nobody about a page that no one has touched
     [_page evaluateJavaScript:@"0" inFrame:nil inContentWorld:[_bridge privateWorld] completionHandler:nil];
+    fixturePhase("leave");
     _leave = [[_page loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:kBlank]]] retain];
     if (!_leave) { [self left]; return; }
     [self limitLeave];

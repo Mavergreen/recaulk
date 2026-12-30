@@ -61,6 +61,7 @@ objects=
 for f in "$@"; do
   o="$D/$(basename "${f%.*}").o"
   case "$f" in *.m) language="-fblocks -fno-objc-arc" ;; *) language="-std=c11" ;; esac
+  if [ -n "$test" ] && [ "$f" = "$R/host/EHWKView.m" ]; then language="$language -DEH_FIXTURE_TRACE"; fi
   # shellcheck disable=SC2086
   "$CL/bin/clang" --no-default-config --target=x86_64-apple-macos10.9 -isysroot "$SDK" $language -O1 -g -fvisibility=hidden -Wall -Werror \
     "-DEH_BUILD=\"$release\"" "-I$R/host" "-I$R/content" "-I$R/loader" "-I$ROOT/electron/sdk/include" "-I$N/node24/include/node" -c "$f" -o "$o"
