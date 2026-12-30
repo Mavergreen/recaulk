@@ -3,7 +3,7 @@
 //       the function that run.js calls. A window with a preload is asked through its bridge too
 const { session } = require('electron');
 const path = require('path');
-const { serve, ownAddress } = require('./server.js');
+const { serve } = require('./server.js');
 const { ask, child, ipc, open, until, wait } = require('./windows.js');
 
 const NOTHING = { cookie: null, localStorage: null, indexedDB: null };
@@ -218,6 +218,7 @@ exports.permission = (prefs) => async (r) => {
   ipc();
   const site = await serve();
   const win = await open(page(site), prefs.window);
+  win.showInactive();
   const got = await ask(win, 'checks.allowed()');
   r.claim('notifications with no handler', got.notifications === 'granted', false);
   r.claim('geolocation with no handler', got.geolocation === 'granted' ? 'granted' : await ask(win, 'checks.where()'), 'error 1');
@@ -228,6 +229,7 @@ exports.permission = (prefs) => async (r) => {
     answer(false);
   });
   const second = await open(page(site), Object.assign({}, prefs.window, { partition: 'asked' }));
+  second.showInactive();
   r.control('a handler\'s refusal reaches the page', await ask(second, 'checks.where()'), 'error 1');
   r.control('the handler was asked', asked.includes('geolocation'), true);
 };
@@ -238,9 +240,9 @@ exports.insecureContent = (prefs) => async (r, { scratch }) => {
   session.defaultSession.setCertificateVerifyProc((_request, answer) => answer(0));
   const secure = await serve({ secure: { key: fs.readFileSync(path.join(scratch, 'key.pem')),
     cert: fs.readFileSync(path.join(scratch, 'cert.pem')) } });
-  const insecure = await serve({ host: ownAddress() });
+  const insecure = await serve();
   const site = await serve();
-  const at = (file) => JSON.stringify(`${insecure.origin}/${file}`);
+  const at = (file) => JSON.stringify(`http://localhost.:${insecure.port}/${file}`);
   const win = await open(page(secure), prefs.window);
   r.control('the page is secure', await ask(win, 'isSecureContext && location.protocol'), 'https:');
   await ask(win, `checks.load('script', ${at('insecure.js')})`);

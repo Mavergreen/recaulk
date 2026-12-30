@@ -282,6 +282,22 @@ class Recorded(unittest.TestCase):
             self.assertEqual(changed.count(addition), 1)
             self.assertEqual(hashlib.sha256(changed.replace(addition, b'')).hexdigest(), source['fixtures'][page])
             del source['fixtures'][page], now[page]
+            # Dispatch branch only. Check the old record against its exact source
+            # while measuring the two visible windows and dotted loopback origin.
+            checks = 'common/checks.js'
+            self.assertEqual(now[checks], '474f476e1bb8f861c8ddebb3bb97f0dd9207f9dd842a4c2f420a62e5faf691b7')
+            with open(os.path.join(r.FIXTURES, checks), 'rb') as f:
+                original = f.read()
+            for current, previous in (
+                    (b'const { serve }', b'const { serve, ownAddress }'),
+                    (b'  win.showInactive();\n', b''),
+                    (b'  second.showInactive();\n', b''),
+                    (b'const insecure = await serve();', b'const insecure = await serve({ host: ownAddress() });'),
+                    (b'http://localhost.:${insecure.port}', b'${insecure.origin}')):
+                self.assertEqual(original.count(current), 1)
+                original = original.replace(current, previous)
+            self.assertEqual(hashlib.sha256(original).hexdigest(), source['fixtures'][checks])
+            del source['fixtures'][checks], now[checks]
         since = r.load('fixtures-since.json')['files']
         code = {}
         for path in since:
