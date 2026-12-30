@@ -1157,6 +1157,71 @@ void defer_close_drops_events_and_completes_once(void) {
 // spec: EHWebKit1Engine.h EHKeepInOrder -- WebKit1 loads about:blank inside the call, for the host and in a frame. An app and
 //       its pages count on that, with numbers as without.
 void blank_page_at_once(void) {
+    // Exercise the first numbered load before any ordinary document has committed.
+    Host *first = [[Host new] autorelease];
+    __block int firstAsks = 0;
+    first->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) { firstAsks++; decision(EHPolicyAllow); } copy];
+    id<EHEngineView> fresh = viewFor(first, 1, nil);
+    [fresh loadURL:@"about:blank" number:1];
+    CHECK(![first count:@"finish"] && ![first count:@"fail"], @"%@", first->loads);
+    if (!gDefers) valueInWebView([fresh view], @"document.body.textContent = 'first'");
+    turn(10, ^BOOL { return [first count:@"finish"] || [first count:@"fail"]; });
+    turn(0.1, nil);
+    CHECK(firstAsks == 1 && [first->loads isEqual:(@[@"start 1", @"commit 0", @"finish 1"])]
+          && [first->finishedURL isEqual:@"about:blank"], @"first blank %@ %@ %@", first->loads, first->finishedURL, first->failure);
+    if (!gDefers) CHECK([valueInWebView([fresh view], @"document.body.textContent") isEqual:@"first"]);
+    [fresh close];
+
+    Host *blocked = [[Host new] autorelease];
+    blocked->onNavigate = [^(id<EHEngineView> view, void (^decision)(EHPolicy)) { decision(EHPolicyCancel); } copy];
+    id<EHEngineView> denied = viewFor(blocked, 1, nil);
+    [denied loadURL:@"about:blank" number:2];
+    turn(10, ^BOOL { return [blocked count:@"fail"] || [blocked count:@"finish"]; });
+    turn(0.1, nil);
+    CHECK([blocked->loads isEqual:@[@"fail 2"]] && [blocked->failure code] == NSURLErrorCancelled, @"%@", blocked->loads);
+    [denied close];
+
+    if (gDefers) {
+        Host *host = [[Host new] autorelease];
+        __block int asks = 0;
+        host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) { asks++; decision(EHPolicyAllow); } copy];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        [view loadURL:@"about:blank" number:5];
+        [view stop];
+        turn(0.2, nil);
+        CHECK(!asks && [host->loads isEqual:@[@"fail 5"]], @"%d stale questions, %@", asks, host->loads);
+        [view close];
+    }
+
+    // A late decision belongs only to the request that asked for it.
+    for (NSString *action in @[@"allow", @"stop", @"replace", @"close"]) {
+        Host *host = [[Host new] autorelease];
+        __block void (^held)(EHPolicy) = nil;
+        __block int asks = 0;
+        host->onNavigate = [^(id<EHEngineView> from, void (^decision)(EHPolicy)) {
+            if (++asks == 1) held = [decision copy]; else decision(EHPolicyAllow);
+        } copy];
+        id<EHEngineView> view = viewFor(host, 1, nil);
+        [view loadURL:@"about:blank" number:3];
+        CHECK(turn(5, ^BOOL { return held != nil; }));
+        turn(0.1, nil);
+        CHECK(![host->loads count], @"%@", host->loads);
+        if ([action isEqual:@"stop"]) [view stop];
+        if ([action isEqual:@"replace"]) [view loadURL:@"about:blank" number:4];
+        if ([action isEqual:@"close"]) [view close];
+        if (held) held(EHPolicyAllow);
+        [held release];
+        if ([action isEqual:@"allow"] || [action isEqual:@"replace"])
+            turn(5, ^BOOL { return [host count:@"finish"] > 0; });
+        turn(0.1, nil);
+        NSArray *wanted = [action isEqual:@"allow"] ? @[@"start 3", @"commit 0", @"finish 3"] :
+            [action isEqual:@"replace"] ? @[@"fail 3", @"start 4", @"commit 0", @"finish 4"] :
+            [action isEqual:@"stop"] ? @[@"fail 3"] : @[];
+        CHECK([host->loads isEqual:wanted] && asks == ([action isEqual:@"replace"] ? 2 : 1),
+              @"%@ %d questions, %@", action, asks, host->loads);
+        [view close];
+    }
+
     for (int number = 0; number < 3; number++) {
         Host *host = [[Host new] autorelease];
         id<EHEngineView> view = viewFor(host, 1, nil);
@@ -1287,6 +1352,15 @@ static void poke(id<EHEngineView> closed) {
 // spec: the session's own cookies are used only in the disposable guest, and there always: a guest run that forgot to ask
 //       for them fails
 static NSString *const kGuestMarker = @"/usr/local/sbin/guest-macosx-shutdown";
+static void traceCookie(const char *phase) {
+    NSHTTPCookieStorage *jar = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+    BOOL found = NO, matches = NO;
+    for (NSHTTPCookie *cookie in [jar cookiesForURL:[NSURL URLWithString:@"http://unit.invalid/"]])
+        if ([[cookie name] isEqual:@"one"]) { found = YES; matches = [[cookie value] isEqual:@"1"]; }
+    fprintf(stderr, "cookie probe %s jar=%s policy=%ld present=%d match=%d\n", phase,
+            !jar ? "nil" : (id)jar == gJar ? "stand-in" : "Foundation", jar ? (long)[jar cookieAcceptPolicy] : -1L, (int)found, (int)matches);
+}
+
 static void withCookies(void (*use)(void)) {
     if (access([kGuestMarker fileSystemRepresentation], X_OK) != 0) { gNotRun = "not the guest"; return; }
     const char *asked = getenv("RECAULK_ELECTRON_PROBES");
@@ -1310,7 +1384,7 @@ static void withCache(void (*use)(void)) {
 
 const EHForms kWebKit1Forms = {
     .runtime = renderer, .textOf = textOf, .resultOf = resultOf, .push = pushed, .reply = reply, .poke = poke,
-    .withCookies = withCookies, .withCache = withCache,
+    .withCookies = withCookies, .traceCookie = traceCookie, .withCache = withCache,
     .savesSpelling = @"WebContinuousSpellCheckingEnabled", .attributed = NO,
 };
 

@@ -1,9 +1,10 @@
 # platform: Python 2.7 in the disposable guest, Python 3 on the runner
 # spec: run_fixtures.py launches. Only the verifier reads the genuine answers.
 from __future__ import print_function
+import errno
 import os
 import re
-import shutil
+from shutil import copytree, rmtree
 import socket
 import subprocess
 import sys
@@ -50,11 +51,27 @@ def free_port():
         sock.close()
 
 
+def remove_home(home):
+    # Retry a changing tree without repeating the launch. See tests/electron/stage2.md.
+    delays = (.05, .1, .2)
+    for attempt in range(len(delays) + 1):
+        try:
+            rmtree(home)
+            return
+        except OSError as error:
+            if error.errno == errno.ENOENT and error.filename == home:
+                return
+            if error.errno not in (errno.ENOTEMPTY, errno.ENOENT) or attempt == len(delays):
+                raise
+            time.sleep(delays[attempt])
+
+
 def one(start, version, cell, slug, launches, end, clock):
     store = slug == 'browser-window-default-store'
     if store and launches != 2:
         raise ValueError('default store needs a write and a relaunch')
     home = tempfile.mkdtemp(prefix='stage2-cell.')
+    complete = False
     try:
         inputs = dict(token=uuid.uuid4().hex, port=free_port())
         result = dict(inputs=inputs, claims={}, controls={})
@@ -97,9 +114,16 @@ def one(start, version, cell, slug, launches, end, clock):
                         result[group][name] = {}
                     else:
                         raise ValueError('missing control: ' + name)
+        complete = True
         return result
     finally:
-        shutil.rmtree(home)
+        try:
+            remove_home(home)
+        except EnvironmentError as error:
+            if complete:
+                raise
+            # Preserve the original launch or answer failure too.
+            print('fixture cleanup failed', slug, home, error, file=sys.stderr)
 
 
 def collect(table, versions, start):
@@ -137,7 +161,7 @@ def start(home, version, cell, slug, step, inputs, limit):
     bundle = os.path.join(home, name)
     data, scratch = [os.path.join(home, key) for key in ('data', 'scratch')]
     if step == 1:
-        shutil.copytree(os.path.join(loader.HERE, 'loader', 'cells', version, name), bundle)
+        copytree(os.path.join(loader.HERE, 'loader', 'cells', version, name), bundle)
         loader.install_runtime(home, 'recaulk-electron')
         os.mkdir(data)
         os.mkdir(scratch)

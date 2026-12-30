@@ -72,6 +72,7 @@ class Core(run.Base):
                     "LOADER_TEST_DIALOG": self.shown, "LOADER_TEST_CALLS": self.called, "LOADER_TEST_PREFIXES": os.path.dirname(self.prefix)}, **env)
         r = subprocess.run([self.z] + list(args), cwd="/", env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            universal_newlines=True, timeout=60)
+        self.stdout, self.stderr = r.stdout, r.stderr
         self.said = r.stdout + r.stderr
 
         def lines(name):
@@ -209,6 +210,34 @@ class Core(run.Base):
         self.assertEqual(self.reports["redirect"], ["GET", False, []], self.said)
         self.assertEqual(self.reports["text"], "key=a+b", self.said)
         self.assertEqual(self.reports["posted"], [b"key=a+b".hex()], self.said)
+
+    def test_fixture_progress_uses_only_phase_names(self):
+        self.write("preload.js", "// No page API needed")
+        self.write("main.js", APP % """
+          const preload = require('path').join(__dirname, 'preload.js');
+          const win = new BrowserWindow({ show: false, webPreferences: { partition: 'trace', preload } });
+          await win.loadURL('data:text/html,<body>private-page');
+          await win.webContents.executeJavaScript("window.checks = { where: () => 'private-answer' }; true");
+          report('answer', await win.webContents.executeJavaScript('checks.where()'));
+        """)
+        self.receipt = self.of(run.t.PASEO, recorded(partition="trace", preload="app.asar/preload.js"))
+        self.write_receipt()
+        permission = "fixture=browser-window-permission"
+        other = "fixture=browser-window-other"
+        for args in [(permission,), ("fixture=browser-window-insecure-content",), (other,), (other, permission)]:
+            self.assertEqual(self.start(*args), 0, self.said)
+            self.assertEqual(self.reports.get("answer"), "private-answer", self.said)
+            self.assertNotIn("fixture-phase ", self.stdout)
+            phases = [line for line in self.stderr.splitlines() if "fixture-phase " in line]
+            if other in args:
+                self.assertEqual(phases, [])
+                continue
+            expected = ["fixture-phase navigation-start", "fixture-phase navigation-commit", "fixture-phase navigation-finish",
+                        "fixture-phase evaluate", "fixture-phase result", "fixture-phase where", "fixture-phase result",
+                        "fixture-phase leave"]
+            self.assertEqual(phases[:len(expected)], expected)
+            closing = ["fixture-phase navigation-start", "fixture-phase navigation-commit", "fixture-phase navigation-finish"]
+            self.assertEqual(phases[len(expected):], closing[:len(phases) - len(expected)])
 
     def test_same_scheme_in_two_sessions(self):
         self.write("preload.js", "// No page API needed")

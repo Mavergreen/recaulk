@@ -155,6 +155,7 @@ static NSError *pageIsGone(void) {
 @interface EHUnstarted : NSObject {
 @public
     NSInteger number;
+    BOOL approvedBlank;  // this numbered first blank already has the host's decision
     NSString *url;     // as the host wrote it
     NSString *asked;   // as WebKit writes it, once the host is being asked whether to go there
 }
@@ -385,6 +386,25 @@ static NSNumber *modified(const struct stat *file) {
     _unstarted[key] = load;
     NSMutableURLRequest *numbered = [[request mutableCopy] autorelease];
     [NSURLProtocol setProperty:key forKey:EHLoadNumber inRequest:numbered];
+    // The initial blank can start after the policy listener returns, even on refusal.
+    // Ask before giving it to WebKit. See tests/electron/stage2.md for the callback trace.
+    if (!_committedURL && [load->url isEqual:@"about:blank"]) {
+        [self ask:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view, EHAnswer answer) {
+            if (!view->_unstarted[key]) { answer(nil); return; }
+            [delegate view:view decideNavigationToURL:load->url isMainFrame:YES
+                  decision:^(EHPolicy policy) { answer(@(policy)); }];
+        } then:^(EHWebKit1View *view, NSNumber *policy) {
+            if (!view || !view->_unstarted[key]) return;
+            if ([policy integerValue] == EHPolicyAllow) {
+                load->approvedBlank = YES;
+                [[view->_webView mainFrame] loadRequest:numbered];
+            } else if ([policy integerValue] == EHPolicyDownload) {
+                [view->_downloads startRequest:numbered inView:view];
+            }
+            [view endUnstarted:key];
+        }];
+        return;
+    }
     [[_webView mainFrame] loadRequest:numbered];
     if (!load->asked) [self endUnstarted:key];
 }
@@ -857,6 +877,11 @@ static NSNumber *modified(const struct stat *file) {
     NSNumber *key = isMainFrame ? [self keyOfRequest:request] : nil;
     if (key) {
         EHUnstarted *load = _unstarted[key];
+        if (load->approvedBlank && [[[request URL] absoluteString] isEqual:load->url]) {
+            load->approvedBlank = NO;
+            [listener use];
+            return;
+        }
         [load->asked release]; load->asked = [[[request URL] absoluteString] copy];
     }
     [self ask:^(id<EHEngineViewDelegate> delegate, EHWebKit1View *view, EHAnswer answer) {

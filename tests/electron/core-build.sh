@@ -25,7 +25,7 @@ core="$D/shipped/core.dylib"
 
 # spec: electron/runtime/host/EHEngineChoice.h -- nothing of WebKit1's engine, of a test host's switches or of what accepts everything
 #       is in it, as a symbol or in a string. "28.0.0-webkit" is what WebKit1's preloads were told
-forbidden='EHWebKit1|EHBridge|EHProtocol|WebKitLegacy|__electronHostBridge|28\.0\.0-webkit|RECAULK_ENGINE|EHTestAccept|LOADER_TEST'
+forbidden='EHWebKit1|EHBridge|EHProtocol|WebKitLegacy|__electronHostBridge|28\.0\.0-webkit|RECAULK_ENGINE|EHTestAccept|LOADER_TEST|fixture-phase'
 within() { { "$B/llvm-nm" "$1" 2> /dev/null; "$B/llvm-strings" -a "$1"; } | grep -oE "($forbidden)[A-Za-z0-9_]*" | sort -u | xargs; }
 found="$(within "$core")"
 [ -z "$found" ] || bad "core.dylib has $found"
