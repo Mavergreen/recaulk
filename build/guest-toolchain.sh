@@ -83,43 +83,9 @@ printf '%s\n' "$lines"
 mkdir -p "$FETCH"
 D="$(cd "$FETCH" && pwd)"
 [ ! -e "$D/plan" ] || die "$D already holds a plan; fetch into an empty directory"
-W="$D/.work"
-mkdir -p "$W" "$D/pkgs"
-plan="$W/plan"; : > "$plan"
-
-# spec: shipyard scripts/install-products.sh -- the pkgs and, first, everything each requires, resolved as every family
-#       install resolves them: a pinned product at its tag, a require at the latest release meeting its floors. A dry
-#       run on a scratch root fetches and verifies each pkg into MAVERGREEN_PKG_CACHE and prints the install order.
-#       clang22 is fetched on its own below: its one require, sdk10-9, is provisioned by Longboat on a Mac, which the
-#       guest must not reach for; the tree below stands in.
-cache="$W/pkg-cache"
-MAVERGREEN_PKG_CACHE="$cache" INSTALL_PRODUCTS_HOST=mac sh "$SHIPYARD_SCRIPTS/install-products.sh" --root "$W/dry-root" \
-  --dry-run "cmake@$CMAKE" "shipyard@v$SHIPYARD" "drydock@v$DRYDOCK" "python315@$PYTHON" > "$W/dry-plan" \
-  || die "install-products.sh could not resolve the guest's pkgs"
-# spec: build/guest-toolchain.sh header -- a product Recaulk pins installs at its pin: a plan that resolves one to any
-#       other version (a tag whose manifest says otherwise) fails here, before the guest could prove the wrong one
-pinned_at() {
-  case "$1" in
-    cmake) printf '%s\n' "$CMAKE" ;; shipyard) printf '%s\n' "$SHIPYARD" ;;
-    drydock) printf '%s\n' "$DRYDOCK" ;; python315) printf '%s\n' "$PYTHON" ;;
-    *) return 1 ;;
-  esac
-}
-for short in cmake shipyard drydock python315; do
-  awk -v s="$short" '$2 == s { n++ } END { exit n != 1 }' "$W/dry-plan" \
-    || die "install-products.sh's plan does not install $short exactly once: $(tr '\n' ';' < "$W/dry-plan")"
-done
-while read -r act short ver; do
-  [ "$act" = install ] || die "install-products.sh planned '$act $short $ver'; the guest only installs pkgs"
-  if want="$(pinned_at "$short")"; then
-    [ "$ver" = "$want" ] || die "install-products.sh resolved $short to $ver, but Recaulk pins $want"
-  fi
-  set -- "$cache"/*/*/*".pkg.$short."*.mavergreen.plist
-  [ $# -eq 1 ] && [ -f "$1" ] || die "install-products.sh left $# pkgs for $short in $cache"
-  pkg="${1%.$short.*.mavergreen.plist}"
-  cp "$pkg" "$D/pkgs/"
-  printf 'pkg %s %s pkgs/%s\n' "$short" "$ver" "${pkg##*/}" >> "$plan"
-done < "$W/dry-plan"
+W="$(mktemp -d "$D/.work.XXXXXX")"
+mkdir -p "$D/pkgs"
+plan="$W/plan"
 
 # spec: README.md "Materializing an SDK view" -- the SDKs the tests' fetch_sdk.sh calls find in their cache, fetched
 #       here, where xz unpacks them
@@ -150,14 +116,61 @@ diff -r --no-dereference -x SDKSettings.json "$s109" "$r/usr/local/mavergreen/$s
 sver="$(sed -n '/<key>version<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$r/usr/local/mavergreen/$sdkp/mavergreen.plist")"
 [ -n "$sver" ] || die "the $sdkp tree has no version in its mavergreen.plist"
 tar -czf "$D/$sdkp.tgz" --owner=0 --group=0 -C "$r/usr/local/mavergreen" "$sdkp"
-cplan="$(cat "$plan")"
 printf 'tree %s %s %s.tgz\n' "$sdkp" "$sver" "$sdkp" > "$plan"
-printf '%s\n' "$cplan" >> "$plan"
 
-asset="mavericks-clang-22-native-$CLANG22.pkg"
-sh "$SHIPYARD_SCRIPTS/fetch-release-pkg.sh" clang-22 "$CLANG22" "$asset" "$D/pkgs" > /dev/null \
-  || die "could not fetch and verify clang22's $asset"
-printf 'pkg clang22 %s pkgs/%s\n' "$CLANG22" "$asset" >> "$plan"
+# spec: shipyard scripts/fetch_clang22.sh -- use the same verified siblings as the build.
+pins="$(
+  S="$SHIPYARD_SCRIPTS" P="$ROOT/components/clang22" V="$CLANG22"
+  . "$S/mavericks_fetch.sh"
+  . "$S/lib/clang22-siblings.sh"
+  split_pins
+)" || die "cannot read clang22 $CLANG22 siblings"
+# shellcheck disable=SC2086  # split_pins accepts three version words only
+set -- $pins
+[ "$#" = 3 ] && [ "$1" = "$CLANG22" ] && [ "${2%-*}" = "${CLANG22%-*}" ] && [ "${3%-*}" = "${CLANG22%-*}" ] \
+  || die "siblings do not match clang22 $CLANG22"
+LLVM22=$2
+LIBCXX22=$3
+
+# spec: shipyard scripts/install-products.sh -- the pkgs and, first, everything each requires, resolved as every family
+#       install resolves them: a pinned product at its tag, a require at the latest release meeting its floors. A dry
+#       run on a scratch root fetches and verifies each pkg into MAVERGREEN_PKG_CACHE and prints the install order.
+#       Show the Mac resolver only the verified SDK. Linux's other products cannot satisfy Mac requirements.
+mkdir -p "$W/dry-root/usr/local/mavergreen"
+mv "$r/usr/local/mavergreen/$sdkp" "$W/dry-root/usr/local/mavergreen/"
+cache="$W/pkg-cache"
+MAVERGREEN_PKG_CACHE="$cache" INSTALL_PRODUCTS_HOST=mac sh "$SHIPYARD_SCRIPTS/install-products.sh" --root "$W/dry-root" \
+  --dry-run --pin "libcxx22@$LIBCXX22" --pin "llvm22@$LLVM22" \
+  "cmake@$CMAKE" "shipyard@v$SHIPYARD" "drydock@v$DRYDOCK" "python315@$PYTHON" "clang22@$CLANG22" > "$W/dry-plan" \
+  || die "install-products.sh could not resolve the guest's pkgs"
+# spec: build/guest-toolchain.sh header -- a product Recaulk pins installs at its pin: a plan that resolves one to any
+#       other version (a tag whose manifest says otherwise) fails here, before the guest could prove the wrong one
+pinned_at() {
+  case "$1" in
+    cmake) printf '%s\n' "$CMAKE" ;; shipyard) printf '%s\n' "$SHIPYARD" ;;
+    drydock) printf '%s\n' "$DRYDOCK" ;; python315) printf '%s\n' "$PYTHON" ;;
+    llvm22) printf '%s\n' "$LLVM22" ;; libcxx22) printf '%s\n' "$LIBCXX22" ;;
+    clang22) printf '%s\n' "$CLANG22" ;;
+    *) return 1 ;;
+  esac
+}
+for short in cmake shipyard drydock python315 libcxx22 llvm22 clang22; do
+  awk -v s="$short" '$2 == s { n++ } END { exit n != 1 }' "$W/dry-plan" \
+    || die "install-products.sh's plan does not install $short exactly once: $(tr '\n' ';' < "$W/dry-plan")"
+done
+while read -r act short ver; do
+  if [ "$act" = keep ] && [ "$short" = "$sdkp" ] && [ "$ver" = "$sver" ]; then continue; fi
+  [ "$act" = install ] || die "install-products.sh planned '$act $short $ver'; the guest only installs pkgs"
+  if want="$(pinned_at "$short")"; then
+    [ "$ver" = "$want" ] || die "install-products.sh resolved $short to $ver, but Recaulk pins $want"
+  fi
+  set -- "$cache"/*/*/*".pkg.$short."*.mavergreen.plist
+  [ $# -eq 1 ] && [ -f "$1" ] || die "install-products.sh left $# pkgs for $short in $cache"
+  pkg="${1%.$short.*.mavergreen.plist}"
+  cp "$pkg" "$D/pkgs/"
+  printf 'pkg %s %s pkgs/%s\n' "$short" "$ver" "${pkg##*/}" >> "$plan"
+done < "$W/dry-plan"
+
 cp "$RECAULK_PKG" "$D/pkgs/recaulk-$RECAULK.pkg"
 printf 'pkg recaulk %s pkgs/recaulk-%s.pkg\n' "$RECAULK" "$RECAULK" >> "$plan"
 
