@@ -41,8 +41,7 @@ for v in latest '1.0 2.0'; do
   [ "$rc" != 0 ] || bad "RECAULK_VERSION '$v' was not refused"
 done
 
-# Exercise --fetch with a Linux SDK and a Mac compiler that needs two sibling packages.
-# The Mac resolver must see the SDK alone, even if Linux installed the siblings too.
+# spec: build/guest-toolchain.sh -- show the Mac resolver only the SDK, even if Linux installed other products.
 mkdir -p "$d/bin" "$d/yard/scripts/lib" "$d/yard/components/cmake"
 echo 1 > "$d/yard/components/cmake/version"
 echo 'shipyard_sdk_pin() { echo "url hash name MacOSX10.9.sdk"; }
