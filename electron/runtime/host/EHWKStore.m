@@ -151,7 +151,9 @@ static const double kWipeSeconds = 10;   // a page that holds a database in a lo
 - (void)readCookies:(void (^)(NSArray *cookies))act {
     [[_native httpCookieStore] getAllCookies:^(NSArray *all) {
         NSMutableArray *live = [NSMutableArray array];
-        for (NSHTTPCookie *cookie in all) if (![cookie expiresDate] || [[cookie expiresDate] timeIntervalSinceNow] > 0) [live addObject:cookie];
+        for (NSHTTPCookie *cookie in all) {
+            if (![cookie expiresDate] || [[cookie expiresDate] timeIntervalSinceNow] > 0) [live addObject:cookie];
+        }
         act(live);
     }];
 }
@@ -188,9 +190,10 @@ static NSDictionary *described(NSHTTPCookie *cookie) {
     [self inTurn:^(void (^next)(void)) {
         [self readCookies:^(NSArray *cookies) {
             NSMutableArray *found = [NSMutableArray array];
-            for (NSHTTPCookie *cookie in cookies)
+            for (NSHTTPCookie *cookie in cookies) {
                 if ((!address || isSentTo(cookie, url)) && (!name || [[cookie name] isEqual:name])
                     && (!domain || [[cookie domain] rangeOfString:domain].location != NSNotFound)) [found addObject:described(cookie)];
+            }
             next();
             completion(found);
         }];
@@ -224,10 +227,12 @@ static NSString *const kBehindHTTPOnly = @"The cookie would have overwritten an 
     [self inTurn:^(void (^next)(void)) {
         NSUInteger round = _round;
         [self readCookies:^(NSArray *cookies) {
-            if (![cookie isHTTPOnly]) for (NSHTTPCookie *each in cookies) if ([each isHTTPOnly] && [keyOf(each) isEqual:keyOf(cookie)]) {
-                next();
-                completion(kBehindHTTPOnly);
-                return;
+            if (![cookie isHTTPOnly]) for (NSHTTPCookie *each in cookies) {
+                if ([each isHTTPOnly] && [keyOf(each) isEqual:keyOf(cookie)]) {
+                    next();
+                    completion(kBehindHTTPOnly);
+                    return;
+                }
             }
             [[_native httpCookieStore] setCookie:cookie completionHandler:^{
                 [self tellOfSetting:cookie removing:nil since:round then:^{ next(); completion(nil); }];
@@ -242,10 +247,12 @@ static NSString *const kBehindHTTPOnly = @"The cookie would have overwritten an 
         [self readCookies:^(NSArray *cookies) {
             dispatch_group_t all = dispatch_group_create();
             NSMutableSet *gone = [NSMutableSet set];
-            for (NSHTTPCookie *cookie in cookies) if (test(cookie)) {
-                [gone addObject:keyOf(cookie)];
-                dispatch_group_enter(all);
-                [[_native httpCookieStore] deleteCookie:cookie completionHandler:^{ dispatch_group_leave(all); }];
+            for (NSHTTPCookie *cookie in cookies) {
+                if (test(cookie)) {
+                    [gone addObject:keyOf(cookie)];
+                    dispatch_group_enter(all);
+                    [[_native httpCookieStore] deleteCookie:cookie completionHandler:^{ dispatch_group_leave(all); }];
+                }
             }
             dispatch_group_notify(all, dispatch_get_main_queue(), ^{ [self tellOfSetting:nil removing:gone since:round then:^{ next(); completion(); }]; });
             dispatch_release(all);
@@ -336,10 +343,12 @@ static NSString *const kBehindHTTPOnly = @"The cookie would have overwritten an 
     if (set && ![now[set][@"value"] isEqual:[cookie value]]) set = nil;
     NSMutableArray *changes = [NSMutableArray array];
     double time = [[NSDate date] timeIntervalSince1970];
-    for (NSArray *key in before) if (!now[key]) {
-        NSNumber *end = before[key][@"expirationDate"];
-        NSString *cause = [gone containsObject:key] ? @"explicit" : end && [end doubleValue] <= time ? @"expired" : @"expired-overwrite";
-        [changes addObject:@{@"cookie": before[key], @"cause": cause, @"removed": @YES}];
+    for (NSArray *key in before) {
+        if (!now[key]) {
+            NSNumber *end = before[key][@"expirationDate"];
+            NSString *cause = [gone containsObject:key] ? @"explicit" : end && [end doubleValue] <= time ? @"expired" : @"expired-overwrite";
+            [changes addObject:@{@"cookie": before[key], @"cause": cause, @"removed": @YES}];
+        }
     }
     for (NSArray *key in now) {
         NSDictionary *is = now[key], *was = before[key];
@@ -383,7 +392,9 @@ static NSString *const kBehindHTTPOnly = @"The cookie would have overwritten an 
         @"websql": WKWebsiteDataTypeWebSQLDatabases, @"serviceworkers": WKWebsiteDataTypeServiceWorkerRegistrations,
         @"cachestorage": WKWebsiteDataTypeFetchCache, @"filesystem": WKWebsiteDataTypeFileSystem};
     NSMutableArray *wanted = [NSMutableArray array];
-    for (NSString *type in [types count] ? types : [kinds allKeys]) if (kinds[type]) [wanted addObject:type];
+    for (NSString *type in [types count] ? types : [kinds allKeys]) {
+        if (kinds[type]) [wanted addObject:type];
+    }
     if (![wanted count]) { completion(); return; }
     if (![origin length]) {
         void (^clear)(void (^)(void)) = ^(void (^then)(void)) {

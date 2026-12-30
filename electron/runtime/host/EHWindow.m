@@ -645,8 +645,9 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
     NSDictionary *headers = reply[@"requestHeaders"];
     if ([stage isEqualToString:@"beforeSendHeaders"] && [headers isKindOfClass:[NSDictionary class]]) {
         NSMutableURLRequest *rewritten = [[request mutableCopy] autorelease];
-        for (NSString *name in [request allHTTPHeaderFields])
+        for (NSString *name in [request allHTTPHeaderFields]) {
             if (!headers[name]) [rewritten setValue:nil forHTTPHeaderField:name];
+        }
         for (NSString *name in headers) {
             [rewritten setValue:[headers[name] description] forHTTPHeaderField:name];
         }

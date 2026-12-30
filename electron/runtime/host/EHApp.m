@@ -2624,9 +2624,11 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 - (void)tellOfCookiesIn:(NSString *)partition {
     id<EHEngineDataStore> store = [self storeOf:partition];
     if (!store) return;
-    for (NSArray *each in _cookieStores) if (each[0] == store) {
-        if (![each[1] containsObject:partition]) [each[1] addObject:partition];
-        return;
+    for (NSArray *each in _cookieStores) {
+        if (each[0] == store) {
+            if (![each[1] containsObject:partition]) [each[1] addObject:partition];
+            return;
+        }
     }
     if (!_cookieStores) _cookieStores = [[NSMutableArray alloc] init];
     NSMutableArray *partitions = [NSMutableArray arrayWithObject:partition];

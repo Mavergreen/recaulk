@@ -75,7 +75,9 @@ static const Row *rowOf(NSString *name) {
 static BOOL isBoolean(id value) { return CFGetTypeID((CFTypeRef)value) == CFBooleanGetTypeID(); }
 static BOOL isStrings(id value) {
     if (![value isKindOfClass:[NSArray class]]) return NO;
-    for (id each in value) if (![each isKindOfClass:[NSString class]]) return NO;
+    for (id each in value) {
+        if (![each isKindOfClass:[NSString class]]) return NO;
+    }
     return YES;
 }
 static BOOL isAboveZero(id value) {
@@ -115,8 +117,9 @@ uint32_t EHWKProgramSDK(void) {
 static NSString *const kStated = @"allowRunningInsecureContent contextIsolation nodeIntegration nodeIntegrationInSubFrames nodeIntegrationInWorker sandbox webSecurity";
 
 NSString *EHWKRefusal(NSDictionary *preferences, uint32_t sdk, BOOL stated) {
-    if (stated) for (NSString *name in [kStated componentsSeparatedByString:@" "])
+    if (stated) for (NSString *name in [kStated componentsSeparatedByString:@" "]) {
         if (!preferences[name]) return [NSString stringWithFormat:@"webPreferences.%@ isn't stated", name];
+    }
     for (NSString *name in namesOf(preferences)) {
         const Row *row = rowOf(name);
         if (!row) return [NSString stringWithFormat:@"webPreferences.%@ isn't known to this engine", name];

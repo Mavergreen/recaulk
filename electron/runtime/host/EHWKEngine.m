@@ -89,7 +89,9 @@
         why = [NSString stringWithFormat:@"webPreferences.partition '%@' isn't the store that the view was given", preferences[@"partition"]];
     if (why) { NSLog(@"[host] view %ld: refused: %@", (long)viewId, why); return NO; }
     NSDictionary *lost = EHWKWithoutEffect(preferences);
-    for (NSString *name in lost) if (![_said containsObject:name]) { [_said addObject:name]; NSLog(@"[host] %@", lost[name]); }
+    for (NSString *name in lost) {
+        if (![_said containsObject:name]) { [_said addObject:name]; NSLog(@"[host] %@", lost[name]); }
+    }
     return YES;
 }
 

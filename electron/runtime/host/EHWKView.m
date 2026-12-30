@@ -677,10 +677,12 @@ static NSURL *escaped(NSString *url) {
 - (void)giveNext {
     EHWKLoad *next = [self next];
     if (!next || next->stage != EHWKWaits || _clearing || _closed || _asked) return;
-    for (EHWKLoad *other in _loads) if (other != next && !other->late && other->stage < EHWKCommitted) {
-        next->waited = YES;
-        [self clearWay];
-        return;
+    for (EHWKLoad *other in _loads) {
+        if (other != next && !other->late && other->stage < EHWKCommitted) {
+            next->waited = YES;
+            [self clearWay];
+            return;
+        }
     }
     [self give:next];
 }
@@ -757,12 +759,14 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     }
     if (![these count] && !then) return;
     [self afterWebKit:limit do:^(EHWKView *view, NSString *href) {
-        for (EHWKLoad *load in these) if (isIn(view->_loads, load) && load->stage < EHWKCommitted) {
-            if (!mayBeAskedLate(load)) { [view drop:load]; continue; }
-            [view end:load error:cancelled()];
-            load->late = YES;
-            [view noteStopped];
-            [view after:1 do:^(EHWKView *same) { [same forget:load]; }];
+        for (EHWKLoad *load in these) {
+            if (isIn(view->_loads, load) && load->stage < EHWKCommitted) {
+                if (!mayBeAskedLate(load)) { [view drop:load]; continue; }
+                [view end:load error:cancelled()];
+                load->late = YES;
+                [view noteStopped];
+                [view after:1 do:^(EHWKView *same) { [same forget:load]; }];
+            }
         }
         [view observed:@"URL"];
         if (then) then(view);
@@ -853,10 +857,12 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- a load that is stopped, refused or replaced before it starts ends without a word
 - (void)giveUpUnstarted {
     if (_question && !_asked) _question(@(EHWKReplaced));
-    for (EHWKLoad *load in [[_loads copy] autorelease]) if (!load->over && load->stage < EHWKStarted) {
-        [self end:load error:cancelled()];
-        if (load->stage == EHWKWaits) [self forget:load];
-        else if (load->stage == EHWKAsked) { settle(load, NO); [self drop:load]; }
+    for (EHWKLoad *load in [[_loads copy] autorelease]) {
+        if (!load->over && load->stage < EHWKStarted) {
+            [self end:load error:cancelled()];
+            if (load->stage == EHWKWaits) [self forget:load];
+            else if (load->stage == EHWKAsked) { settle(load, NO); [self drop:load]; }
+        }
     }
 }
 
@@ -904,11 +910,13 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
         for (EHWKLoad *load in _loads) {
             if (load->timeout && load->stage < EHWKCommitted && fabs(load->timeout - timeout) < 4e-7) return load;
         }
-    for (EHWKLoad *load in _loads) if (load->stage == EHWKGiven && load->kind != EHWKAddress) {
-        WKNavigationType its = load->kind == EHWKStep ? WKNavigationTypeBackForward : load->kind == EHWKReload ? WKNavigationTypeReload : WKNavigationTypeOther;
-        BOOL sameURL = [url isEqual:load->url] || [url isEqual:load->written];
-        // platform: Aqua WebKit 9625.2.8.11.9.3 -- the type of what interactionState loads was Other once and BackForward once
-        if (load->kind == EHWKRestored ? sameURL : type == its && (sameURL || type == WKNavigationTypeReload)) return load;
+    for (EHWKLoad *load in _loads) {
+        if (load->stage == EHWKGiven && load->kind != EHWKAddress) {
+            WKNavigationType its = load->kind == EHWKStep ? WKNavigationTypeBackForward : load->kind == EHWKReload ? WKNavigationTypeReload : WKNavigationTypeOther;
+            BOOL sameURL = [url isEqual:load->url] || [url isEqual:load->written];
+            // platform: Aqua WebKit 9625.2.8.11.9.3 -- the type of what interactionState loads was Other once and BackForward once
+            if (load->kind == EHWKRestored ? sameURL : type == its && (sameURL || type == WKNavigationTypeReload)) return load;
+        }
     }
     EHWKLoad *next = [self next];
     if (next && next->inPage && next->stage == EHWKAllowed) [self load:next movedTo:next->written];   // and its listeners now go on
@@ -1162,10 +1170,12 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     NSString *url = [[(load ? load->written : navigation && navigation == _startedLast ? _startedURL : nil) retain] autorelease];
     if (load && load->over) { [self forget:load]; load = nil; }   // shown all the same, after its end was told
     if (!navigation && !_shownURL) {
-        for (EHWKLoad *each in _loads) if (each->blankChild && !each->over && each->stage == EHWKStarted) {
-            load = each;
-            url = [[each->url retain] autorelease];   // pageURL can already name a replacement
-            break;
+        for (EHWKLoad *each in _loads) {
+            if (each->blankChild && !each->over && each->stage == EHWKStarted) {
+                load = each;
+                url = [[each->url retain] autorelease];   // pageURL can already name a replacement
+                break;
+            }
         }
     }
     if (!load) load = [self unknown:navigation];
@@ -1184,10 +1194,12 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
         [view setShownURL:href];
         [view->_bridge didMoveToURL:href];
     }];
-    for (EHWKLoad *each in [[_loads copy] autorelease]) if (each != load && each != next) {
-        if (load->blankChild && each->kind == EHWKPages && each->stage < EHWKStarted) continue;
-        if (each->answer) settle(each, NO);
-        [self drop:each];   // WebKit leaves out the end of a load that was shown before this one
+    for (EHWKLoad *each in [[_loads copy] autorelease]) {
+        if (each != load && each != next) {
+            if (load->blankChild && each->kind == EHWKPages && each->stage < EHWKStarted) continue;
+            if (each->answer) settle(each, NO);
+            [self drop:each];   // WebKit leaves out the end of a load that was shown before this one
+        }
     }
     if (next && next != load && next->stage != EHWKWaits) [self doubt:next];
     _news++;   // the app may show a dialog when it hears of an end, and the new page goes on under it
@@ -1274,7 +1286,9 @@ static BOOL mayBeAskedLate(EHWKLoad *load) { return load->stage == EHWKGiven && 
     if (_closed || _asked) return;
     [self giveUpUnstarted];
     if (_clearing) return;
-    for (EHWKLoad *load in _loads) if (load->stage < EHWKCommitted) { [self clearWay]; return; }
+    for (EHWKLoad *load in _loads) {
+        if (load->stage < EHWKCommitted) { [self clearWay]; return; }
+    }
     [_page stopLoading];
 }
 
