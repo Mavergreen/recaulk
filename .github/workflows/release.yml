@@ -431,6 +431,13 @@ jobs:
             fi
             sudo installer -pkg "dist/recaulk-$RECAULK_VERSION.pkg" -target /
             /usr/local/bin/mavergreen check
+            cmp src/kpatch/kpatch.h /usr/local/mavergreen/recaulk/share/recaulk/kernel/kpatch.h
+            for name in RecaulkKPI RecaulkPatch; do
+              contents="/Library/Extensions/$name.kext/Contents"
+              test -x "$contents/MacOS/$name"
+              version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$contents/Info.plist")
+              test "$version" = "$RECAULK_VERSION"
+            done
             got="$(/usr/libexec/PlistBuddy -c 'Print :version' /usr/local/mavergreen/recaulk/mavergreen.plist)"
             [ "$got" = "$RECAULK_VERSION" ] || { echo "the installed Recaulk is $got, not this run's $RECAULK_VERSION"; exit 1; }
             # platform: 10.9's ssh PATH lacks /usr/local/bin; the helper runs its command as this user inside Aqua (sudo -E)
@@ -560,8 +567,129 @@ jobs:
     secrets:
       SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
 
+  # spec: docs/kernel-patch-library.md "Tests" -- Release-only disposable guests. Neither shares a kernel with the regular tests.
+  on-mavericks-kpatch-boot:
+    needs: [version-check, build]
+    if: needs.version-check.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+        with:
+          version: ${{ needs.version-check.outputs.shipyard_version }}
+      - name: Build the library's kexts and test programs
+        env:
+          RECAULK_TEST_PHASE: build
+        run: |
+          set -eu
+          export MAVERICKS_BUILD_ROOT="$RUNNER_TEMP/mm-build"
+          sh build/build-lib.sh
+          for test in tests/kpatch-*-test.sh; do
+            sh "$test"
+          done
+          mkdir mm-build
+          (cd "$MAVERICKS_BUILD_ROOT/$(basename "$PWD")" && tar -cf - stage test-bin) | tar -xf - -C mm-build
+          # spec: tests/guest/kpatch-boot.sh -- 10.9 loads an unsigned kext from /Library/Extensions only when it is listed
+          cp "$SHIPYARD_SCRIPTS/kext_sig_exception.sh" mm-build/
+      - name: Boot Mac OS X 10.9.5 and run what needs no restart
+        id: guest
+        uses: Mavergreen/mavericks-vm@v1
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          # spec: docs/kernel-patch-library.md -- the question is whether every CPU has arrived by the time a LaunchDaemon runs
+          cpu: '4'
+          copyback: false
+          debug-on-error: true
+          run: |
+            set -eu
+            pwd -P > ~/kpatch-dir
+            sw_vers
+            sudo -n true
+            [ ! -e /Library/Extensions/RecaulkPatch.kext ] || { echo "the image already has a RecaulkPatch.kext"; exit 1; }
+            RECAULK_BUILD="$PWD/mm-build" sh tests/guest/run-runtime-tests.sh tests/kpatch-rules-test.sh tests/kpatch-build-test.sh
+      # platform: ssh mavericks reaches the guest from steps after the action's
+      - name: The stages, with a restart between them
+        if: ${{ !cancelled() && steps.guest.outcome != 'skipped' }}
+        run: sh tests/guest/kpatch-stages.sh "$RUNNER_TEMP/kpatch-logs"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.guest.outcome != 'skipped' }}
+        with:
+          name: kpatch-logs
+          path: ${{ runner.temp }}/kpatch-logs
+  # spec: docs/kernel-patch-library.md "Tests" -- a job of its own: a panic here must not cost the other job's answers
+  on-mavericks-kpatch-runtime:
+    needs: [version-check, build]
+    if: needs.version-check.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+        with:
+          version: ${{ needs.version-check.outputs.shipyard_version }}
+      - name: Build the library, the kext that patches through it, and the test programs
+        env:
+          RECAULK_TEST_PHASE: build
+        run: |
+          set -eu
+          export MAVERICKS_BUILD_ROOT="$RUNNER_TEMP/mm-build"
+          sh build/build-lib.sh
+          for test in tests/kpatch-*-test.sh; do
+            sh "$test"
+          done
+          mkdir mm-build
+          (cd "$MAVERICKS_BUILD_ROOT/$(basename "$PWD")" && tar -cf - stage test-bin) | tar -xf - -C mm-build
+      - name: Boot Mac OS X 10.9.5, and patch its kernel
+        id: guest
+        uses: Mavergreen/mavericks-vm@v1
+        env:
+          RECAULK_KEXT_LOAD: '1'
+          RECAULK_GUEST_TEST_BOUND: '900'
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          cpu: '4'
+          copyback: false
+          debug-on-error: true
+          envs: RECAULK_KEXT_LOAD RECAULK_GUEST_TEST_BOUND
+          run: |
+            set -eu
+            sw_vers
+            # spec: docs/kernel-patch-library.md "Tests" -- the ordinary programs first: the last one changes the kernel for good
+            RECAULK_BUILD="$PWD/mm-build" sh tests/guest/run-runtime-tests.sh tests/kpatch-rules-test.sh tests/kpatch-park-test.sh \
+              tests/kpatch-stub-test.sh tests/kpatch-apply-test.sh tests/kpatch-build-test.sh tests/kpatch-runtime-test.sh
+      # platform: ssh mavericks reaches the guest from steps after the action's; after a panic it answers once it has restarted
+      - name: What the guest kept
+        if: ${{ !cancelled() && steps.guest.outcome != 'skipped' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/kpatch-runtime"
+          i=0; until timeout 20 ssh -o ConnectTimeout=5 mavericks true 2>/dev/null; do i=$((i + 1)); [ "$i" -lt 30 ] || break; sleep 10; done
+          timeout 60 ssh -o ConnectTimeout=5 mavericks 'uptime; kextstat -l | grep -v com.apple; sudo -n dmesg | tail -200
+            for f in /Library/Logs/DiagnosticReports/Kernel*.panic; do [ ! -f "$f" ] || { echo "== $f"; sudo -n cat "$f"; }; done' \
+            > "$RUNNER_TEMP/kpatch-runtime/guest.log" 2>&1 || echo "the guest did not answer"
+          cat "$RUNNER_TEMP/kpatch-runtime/guest.log"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.guest.outcome != 'skipped' }}
+        with:
+          name: kpatch-runtime
+          path: ${{ runner.temp }}/kpatch-runtime
+
   publish:
-    needs: [version-check, build, scan, on-mavericks, on-mavericks-macos-tier, modern-smoke, fixture-honesty]
+    needs: [version-check, build, scan, on-mavericks, on-mavericks-macos-tier, modern-smoke, fixture-honesty, on-mavericks-kpatch-boot, on-mavericks-kpatch-runtime]
     if: needs.version-check.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
     permissions:
       contents: write
@@ -589,7 +717,7 @@ jobs:
   required:
     name: required (release)
     if: always()
-    needs: [version-check, build, fixture-honesty, on-mavericks, on-mavericks-macos-tier, modern-smoke, scan, publish, retry]
+    needs: [version-check, build, fixture-honesty, on-mavericks, on-mavericks-macos-tier, modern-smoke, scan, publish, retry, on-mavericks-kpatch-boot, on-mavericks-kpatch-runtime]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1

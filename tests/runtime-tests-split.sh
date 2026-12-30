@@ -24,7 +24,9 @@ for f in tests/*.sh; do
   grep -q '"$(tbin ' "$f" || continue
   grep -q '^runtime_half$' "$f" || bad "$f builds programs into tbin but has no runtime_half line"
   # spec: tests/guest/run-runtime-tests.sh -- it takes the tests marked on line 2, so none goes unrun
-  sed -n 2p "$f" | grep -q '(RECAULK_TEST_PHASE)' \
+  # spec: docs/kernel-patch-library.md "Tests" -- (RECAULK_KPATCH_GUEST) instead is a test that leaves the kernel
+  # spec: docs/kernel-patch-library.md "Tests" --       patched, so the ordinary run must pass over it; a job of its own names it
+  sed -n 2p "$f" | grep -q -e '(RECAULK_TEST_PHASE)' -e '(RECAULK_KPATCH_GUEST)' \
     || bad "$f builds programs into tbin but line 2 lacks (RECAULK_TEST_PHASE), so the guest would not run it"
   # spec: README.md "Tests" -- CI builds every runtime test's programs on Linux, where a macOS-only test is
   #       skipped whole, so the 10.9 guest would get none of its programs and fail it

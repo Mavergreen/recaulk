@@ -4,7 +4,7 @@
 # spec: README.md "How to use" and the conventions SKILL.md "Standalone archive" -- package-pkg.sh writes
 #       recaulk-<version>-macos-x86_64.tar.gz first, the tree unpacked anywhere, which check-standalone-archive.sh passes
 #       with no findings, and stages the pkg from it: the pkg's tree is the archive's, plus the manifest,
-#       and the kext and the updater are outside it, never in the archive
+#       and both kexts and the updater are outside it, never in the archive
 set -eu
 cd "$(dirname "$0")/.."
 . build/lib.sh
@@ -38,7 +38,7 @@ T="recaulk-$V"
 tar -tzf "$A" | sed 's|/$||' | LC_ALL=C sort > "$tmp/list"
 for f in lib/libRecaulkSystem.dylib lib/libRecaulkObjC.dylib lib/librecaulk.a lib/stand-in/libRecaulkAppKit.dylib \
          bin/recaulk-config \
-         bin/recaulk-materialize share/recaulk/version share/sdk-metadata/recipes.json; do
+         bin/recaulk-materialize share/recaulk/version share/recaulk/kernel/kpatch.h share/sdk-metadata/recipes.json; do
   grep -qxF "$T/$f" "$tmp/list" || fail "the archive lacks $T/$f"
 done
 # spec: README.md "The kernel back-fill kext" -- the kext and the manifest are the pkg's alone: they
@@ -69,6 +69,6 @@ diff "$tmp/archive.inv" "$tmp/pkg.inv" > "$tmp/inv.diff" \
   || { cat "$tmp/inv.diff"; fail "the pkg's tree is not the archive's plus the manifest"; }
 outside="$(cd "$tmp/pkg" && find . \( -type f -o -type l \) -not -path './usr/local/mavergreen/recaulk/*' \
   -not -path './Library/Application Support/Mavergreen/recaulk-updater.app/*' | LC_ALL=C sort | tr '\n' ' ')"
-[ "$outside" = "./Library/Extensions/RecaulkKPI.kext/Contents/Info.plist ./Library/Extensions/RecaulkKPI.kext/Contents/MacOS/RecaulkKPI ./Library/LaunchAgents/dev.mavergreen.recaulk-updatecheck.plist " ] \
-  || fail "the pkg's files outside the tree and the updater are not RecaulkKPI.kext and the update check: $outside"
+[ "$outside" = "./Library/Extensions/RecaulkKPI.kext/Contents/Info.plist ./Library/Extensions/RecaulkKPI.kext/Contents/MacOS/RecaulkKPI ./Library/Extensions/RecaulkPatch.kext/Contents/Info.plist ./Library/Extensions/RecaulkPatch.kext/Contents/MacOS/RecaulkPatch ./Library/LaunchAgents/dev.mavergreen.recaulk-updatecheck.plist " ] \
+  || fail "the pkg's files outside the tree and the updater differ from the two kexts and the update check: $outside"
 echo "standalone-archive OK -> $(basename "$A")"

@@ -3,7 +3,7 @@
 #   usage: UPD_APP=<recaulk-updater.app> VERSION=<version> sh build/package-pkg.sh     prints OUT/recaulk-VERSION.pkg
 #          (OUT defaults to the build tree's out/). Archive first: the build tree's stage, copied, becomes
 #          OUT/recaulk-VERSION-macos-x86_64.tar.gz, the tree unpacked anywhere; the pkg is staged from that archive,
-#          and the kext is added outside it. Also writes
+#          and both kexts are added outside it. Also writes
 #          OUT/build-info-release.txt: the pins and the build tools that build-tools.txt in the build tree and
 #          beside the updater record
 set -eu
@@ -33,6 +33,9 @@ rm -rf "${SA:?}" "${STAGE:?}"
 rm -f "$OUT"/recaulk-*.pkg "$OUT"/recaulk-*-macos-*.tar.gz "$OUT"/build-info-*.txt
 mkdir -p "$SA/usr/local/mavergreen"
 cp -pR "$BUILD/stage/usr/local/mavergreen/recaulk" "$TREE"
+# spec: docs/kernel-patch-library.md -- the kernel interface stays off the application include path
+mkdir -p "$TREE/share/recaulk/kernel"
+install -m 644 "$MAVERICKS_ROOT/src/kpatch/kpatch.h" "$TREE/share/recaulk/kernel/kpatch.h"
 recaulk_tools
 
 # spec: README.md "Materializing an SDK view" -- built here, where the release's VERSION is known, since its stamp
@@ -77,16 +80,20 @@ sh "$SCRIPTS/stage_pkg_from_archive.sh" --repo "$MAVERICKS_ROOT" \
   "$ARCHIVE" "$MAVERICKS_ROOT/packaging/recaulk.standalone-bundled" "$STAGE"
 rm -rf "${SA:?}"
 
-# spec: README.md "The kernel back-fill kext" -- built here, where the release's VERSION is known, since its
-#       CFBundleVersion is the release; staged where 10.9 loads third-party kexts, so the manifest's outside list has it.
-#       The kext is the pkg's alone
+# spec: INGREDIENTS.md -- Both libraries belong to the pkg alone. Keep their objects and linkers separate.
 VERSION="$VERSION" sh "$SELF/build-kext.sh" "$OUT/kext" >&2
+VERSION="$VERSION" KEXT_NAME=RecaulkPatch KEXT_SRC="$MAVERICKS_ROOT/src/kpatch" \
+  sh "$SELF/build-kext.sh" "$OUT/kpatch" >&2
 mkdir -p "$STAGE/Library/Extensions"
-cp -R "$OUT/kext/RecaulkKPI.kext" "$STAGE/Library/Extensions/"
-# platform: kextd refuses a kext writable by anyone but root (kext_tools 10.9, checkFileOwnership)
-find "$STAGE/Library/Extensions/RecaulkKPI.kext" -type d -exec chmod 755 {} +
-find "$STAGE/Library/Extensions/RecaulkKPI.kext" -type f -exec chmod 644 {} +
-chmod 755 "$STAGE/Library/Extensions/RecaulkKPI.kext/Contents/MacOS/RecaulkKPI"
+for name in RecaulkKPI RecaulkPatch; do
+  case "$name" in RecaulkKPI) dir=kext ;; RecaulkPatch) dir=kpatch ;; esac
+  k="$STAGE/Library/Extensions/$name.kext"
+  cp -R "$OUT/$dir/$name.kext" "$k"
+  # platform: kextd refuses a kext writable by anyone but root
+  find "$k" -type d -exec chmod 755 {} +
+  find "$k" -type f -exec chmod 644 {} +
+  chmod 755 "$k/Contents/MacOS/$name"
+done
 
 SCR="$OUT/pkg-scripts"; rm -rf "$SCR"
 # spec: tests/package-pkg.sh -- the universal recaulk-materialize is the one host program slim thins on install

@@ -11,7 +11,8 @@ if [ -f "$_icon" ]; then
   done
 fi
 # spec: README.md "The kernel back-fill kext" -- 10.9 rebuilds its kext caches on its own, later; this makes a consumer's
-#       first load of a kext depending on RecaulkKPI immediate. Only on the boot volume, and a failure only delays that.
+#       first load of a kext depending on either library immediate. Only on the boot volume, and a failure only delays that.
 if [ -z "$ROOT" ]; then
+  echo "Recaulk: Updated kernel libraries already in use take effect at the next boot." >&2
   /usr/sbin/kextcache -system-caches || echo "recaulk: kextcache -system-caches failed; 10.9 rebuilds its caches on its own" >&2
 fi

@@ -79,7 +79,7 @@ run_ver no true || { echo "version-check must accept electron_probes in a run th
 grep -qxF '          ELECTRON_PROBES: ${{ inputs.electron_probes }}' "$w" \
   || { echo "the ver step must be given inputs.electron_probes"; exit 1; }
 ! grep -Eq 'release-(mode|needed)\.sh' "$w" || { echo "release.yml must decide only through release-decision.sh"; exit 1; }
-[ "$(sed -n '/^jobs:/,$p' "$w" | grep -c "github.ref == 'refs/heads/main'")" -eq 3 ] || { echo "scan, publish and modern-smoke must each require github.ref == 'refs/heads/main'"; exit 1; }
+[ "$(sed -n '/^jobs:/,$p' "$w" | grep -c "github.ref == 'refs/heads/main'")" -eq 5 ] || { echo "scan, publish, both kpatch jobs and modern-smoke must each require github.ref == 'refs/heads/main'"; exit 1; }
 # spec: shipyard QUEUE 278 -- the concurrency group is shipyard's own release.yml's, so pushes to main queue in one group
 sed -n '/^concurrency:/,/^  cancel-in-progress:/p' "$w" | grep -qF "|| github.event_name == 'push' && github.ref == 'refs/heads/main')" \
   || { echo "release.yml's concurrency group must queue pushes to main, as shipyard's does"; exit 1; }
@@ -163,6 +163,14 @@ done
   || { echo "on-mavericks-macos-tier's GITHUB_TOKEN reads contents and writes packages (mavericks-vm's image cache), as on-mavericks's"; exit 1; }
 [ "$(printf '%s\n' "$om" | grep -A3 '^    permissions:$' | sed 1d | tr -d ' ' | tr '\n' ' ')" = 'contents:read packages:write steps: ' ] \
   || { echo "on-mavericks's permissions moved; keep on-mavericks-macos-tier's the same"; exit 1; }
+# spec: docs/kernel-patch-library.md "Tests" -- The reboot and runtime tests each need their own disposable guest.
+for gate in on-mavericks-kpatch-boot on-mavericks-kpatch-runtime; do
+  for downstream in publish required; do
+    job "$downstream" | grep -Eq "needs: .*[, ]${gate}[] ,]" || { echo "$downstream must wait for $gate"; exit 1; }
+  done
+  job "$gate" | grep -qxF "    if: needs.version-check.outputs.publish == 'yes' && github.ref == 'refs/heads/main'" || { echo "$gate must run only for publication on main"; exit 1; }
+  job "$gate" | grep -q 'uses: Mavergreen/mavericks-vm@v1' || { echo "missing guest for $gate"; exit 1; }
+done
 sed -n '/^  publish:$/,/^  [a-z-]*:$/p' "$w" | grep -Eq 'needs: \[.*on-mavericks-macos-tier.*\]' \
   || { echo "publish must wait for on-mavericks-macos-tier"; exit 1; }
 job publish | grep -Eq '^    needs: \[.*fixture-honesty.*\]' \
