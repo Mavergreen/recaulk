@@ -445,9 +445,11 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
 
 // Its preferences are worked out from its opener's and from what each hook of the app's gave (EHAccept.h `opener`). No answer
 // allows nothing.
-- (id<EHEngineView>)window:(EHWindow *)window open:(EHOpenRequest *)request answer:(id)answer {
+- (id<EHEngineView>)window:(EHWindow *)window open:(EHOpenRequest *)request answer:(id)reply {
     static NSString *const kind = @"window-open";
-    if (![answer isKindOfClass:[NSDictionary class]] || ![answer[@"action"] isEqual:@"allow"]) return nil;
+    if (![reply isKindOfClass:[NSDictionary class]]) return nil;
+    NSDictionary *answer = reply;
+    if (![answer[@"action"] isEqual:@"allow"]) return nil;
     NSString *why = nil;
     NSDictionary *said = [answer[@"hooks"] isKindOfClass:[NSDictionary class]] ? answer[@"hooks"] : @{};
     NSMutableDictionary *hooks = [NSMutableDictionary dictionary];
@@ -2534,9 +2536,10 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     info[@"filename"] = filename ?: @"";
     NSMutableDictionary *asked = [NSMutableDictionary dictionaryWithDictionary:info];
     if ([_downloadPartitions[key] length]) asked[@"partition"] = _downloadPartitions[key];
-    id answer = [_mainProcess callSync:@"download.willDownload" payload:asked timeout:10.0];
+    id reply = [_mainProcess callSync:@"download.willDownload" payload:asked timeout:10.0];
     if (_downloads[key] != download || _pausing[key]) { decision(nil, NO); return; }   // cancelled or paused meanwhile
-    if ([answer isKindOfClass:[NSDictionary class]]) {
+    if ([reply isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *answer = reply;
         if ([answer[@"cancelled"] boolValue]) {
             decision(nil, NO);
             [self updateDownload:key with:@{@"state": @"cancelled"}];

@@ -139,8 +139,9 @@ static id at(NSArray *list, NSUInteger i) { return i < [list count] ? list[i] : 
 
 static id cloneRead(id value, NSArray *nodes, int depth) {
     if (![value isKindOfClass:[NSDictionary class]]) return value;
-    if (value[@"u"]) return nil;
-    NSNumber *index = value[@"r"];
+    NSDictionary *reference = value;
+    if (reference[@"u"]) return nil;
+    NSNumber *index = reference[@"r"];
     if (![index isKindOfClass:[NSNumber class]] || depth > 32) return [NSNull null];
     NSArray *node = at(nodes, [index unsignedIntegerValue]);
     if (![node isKindOfClass:[NSArray class]]) return [NSNull null];
