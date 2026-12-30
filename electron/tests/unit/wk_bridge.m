@@ -1712,14 +1712,25 @@ static void pasteInWindow(BOOL menu) {
         [window makeKeyAndOrderFront:nil];
         load(host, view, @"a", @"<body contenteditable>x</body>");
         CHECK([window makeFirstResponder:pageOf(view)]);
-        BOOL focused = pasteUntil(5, ^BOOL {
+        BOOL (^nativeFocus)(void) = ^BOOL {
             id responder = [window firstResponder];
             return [NSApp isActive] && [window isKeyWindow] && [responder isKindOfClass:[NSView class]] &&
                    (responder == pageOf(view) || [responder isDescendantOf:pageOf(view)]);
-        });
+        };
+        BOOL focused = pasteUntil(5, nativeFocus);
         CHECK(focused, @"first responder %@", [window firstResponder]);
         if (!focused) return;
-        CHECK([value(view, @"document.body.focus(); String(document.hasFocus() && document.activeElement === document.body)") isEqual:@"true"]);
+        value(view, @"document.body.focus(); ''");
+        __block BOOL ready = NO;
+        BOOL documentFocused = pasteUntil(3, ^BOOL {
+            if (ready || gFailures) return YES;
+            NSString *state = value(view, @"[document.hasFocus(), document.activeElement === document.body].join(',')");
+            ready = [state isEqual:@"true,true"];
+            return ready;
+        });
+        CHECK(documentFocused && ready && nativeFocus(),
+              @"paste focus (document, body) %@, responder %@",
+              value(view, @"[document.hasFocus(), document.activeElement === document.body].join(',')"), [window firstResponder]);
         if (gFailures || gNotRun) return;
         NSPasteboard *board = [NSPasteboard generalPasteboard];
         [board declareTypes:@[NSFilenamesPboardType] owner:nil];

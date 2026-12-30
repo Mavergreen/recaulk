@@ -1172,3 +1172,40 @@ Absent rows count as missing here and make their cell incomplete.
   `webkit1-suites: INCOMPLETE timeout`. The 241-check baseline is open.
 
 These results do not qualify any new production class for enforcement.
+
+### Local follow-up to Run C 52497599964
+
+- `python -B -m unittest` with the eight Stage 2 acceptance modules
+  passed 90 tests each on Python 2.7 and 3. Simulated Errno 66 at a child
+  and the root originally discarded a valid result. Cleanup now retries
+  three times at most. A permanent error still fails the row. Replaying
+  `verify_final.py LOG` returned 1 and `cmp` found the original verdict
+  unchanged.
+- `grep -A4 'wk_scheme_answers: engine_wk.m' LOG` showed answer.css
+  returning `application/octet-stream`. A local Objective-C harness
+  (`sh "$W/css-check.sh"`, W is the private Stage 2 evidence directory)
+  compiled EHWKSchemes.m with the system type lookup returning NULL.
+  Both CSS spellings changed from octet-stream to text/css. The unknown
+  extension stayed octet-stream. `sh tests/electron/core-build.sh`
+  passed 18 checks. Explicit response overrides await guest verification.
+- `sh "$W/trace-load.sh"` instrumented the WebKit1 policy listener and
+  provisional start on a fresh view. On immediate approval, the listener
+  returned before the provisional start, which still carried key 1.
+  The host had already cancelled it and saw `fail 1, start 0, commit 0,
+  finish 0`. With deferred answers the start preceded even the refusal.
+  The host saw `start 2, commit 0, finish 2` for that refused blank.
+  The local fix asks the host before submitting a numbered initial
+  `about:blank` and consumes that approval once for the matching request.
+  Whether this resolves the full baseline timeout remains UNVERIFIED.
+- `sh "$W/check-broader.sh"` ran five windowless WebKit1 cases with
+  immediate and deferred replies. Load numbers, single endings,
+  replacement at start, initial blanks and the cookie stand-in all
+  passed twice. The local harness used a temporary Python loopback
+  server for the silent endpoint as well. Stopping before a deferred
+  question initially produced one stale question. The fixed case
+  requires zero. A held answer after stop, replacement or close
+  cannot start the old load.
+- The stand-in reported the test cookie absent before the write and
+  matching both after set and at completion. Guest Foundation storage
+  remains UNVERIFIED. The paste tests now wait for document focus and
+  recheck the native responder. Both built. Real paste remains guest-only.

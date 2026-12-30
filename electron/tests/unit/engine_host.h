@@ -22,6 +22,7 @@ typedef struct {
     EHIPCPayload *(*reply)(NSString *text);      // what unit.sendSync then gives
     void (*poke)(id<EHEngineView> closed);       // has the page of a closed view do what the host would hear of; NULL: it can't
     void (*withCookies)(void (*use)(void));      // calls it, if the engine's own cookies may be used here
+    void (*traceCookie)(const char *phase);       // WebKit1 only, compare Foundation with the stand-in
     void (*withCache)(void (*use)(void));        // calls it, with a cache that keeps what pages fetch
     NSString *savesSpelling;                     // the setting that setSpellChecking: saves, which a stand-in has here; nil: none
     BOOL attributed;                             // EHFrameRef's

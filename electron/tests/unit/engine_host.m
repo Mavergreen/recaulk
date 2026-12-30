@@ -491,14 +491,17 @@ void useCookies(void) {
     __block NSString *failure = nil;
     void (^set)(NSDictionary *) = ^(NSDictionary *details) {
         int before = answered;
+        if (!before && gForms->traceCookie) gForms->traceCookie("before");
         [store setCookie:details completion:^(NSString *error) { answered++; failure = keep(error); }];
+        if (!before && gForms->traceCookie) gForms->traceCookie("set");
         CHECK(waitFor(^BOOL { return answered > before; }) && answered == before + 1);
+        if (!before && gForms->traceCookie) gForms->traceCookie(answered > before ? "completion" : "timeout");
     };
     // the one change that the observer is told of, once, since the last call
     NSDictionary *(^change)(void) = ^NSDictionary * {
         waitFor(^BOOL { return [changes count] > 0; });
         letPass(0.2);
-        CHECK([changes count] == 1, @"%@", changes);
+        CHECK([changes count] == 1, @"%lu changes", (unsigned long)[changes count]);
         NSDictionary *one = [[[changes firstObject] retain] autorelease];
         [changes removeAllObjects];
         return one;
@@ -508,38 +511,36 @@ void useCookies(void) {
     set(@{@"url": @"http://unit.invalid/", @"name": @"one", @"value": @"1"});
     CHECK(!failure, @"%@", failure);
     NSDictionary *told = change();
-    CHECK([told[@"cause"] isEqual:@"explicit"] && [told[@"removed"] isEqual:@NO] && [told[@"cookie"][@"value"] isEqual:@"1"],
-          @"%@", told);
+    CHECK([told[@"cause"] isEqual:@"explicit"] && [told[@"removed"] isEqual:@NO] && [told[@"cookie"][@"value"] isEqual:@"1"]);
     set(@{@"url": @"http://unit.invalid/", @"name": @"one", @"value": @"2"});
     // WebKit1's engine says it in one, WKWebView's as Electron does: the old one goes, the new one comes. EHEngine.h setCookieObserver:
     waitFor(^BOOL { return [[changes lastObject][@"cookie"][@"value"] isEqual:@"2"]; });
     BOOL inTwo = [changes count] == 2;
     if (inTwo) {
         told = changes[0];
-        CHECK([told[@"cause"] isEqual:@"overwrite"] && [told[@"removed"] isEqual:@YES] && [told[@"cookie"][@"value"] isEqual:@"1"], @"%@", told);
+        CHECK([told[@"cause"] isEqual:@"overwrite"] && [told[@"removed"] isEqual:@YES] && [told[@"cookie"][@"value"] isEqual:@"1"]);
         [changes removeObjectAtIndex:0];
     }
     told = change();
-    CHECK([told[@"cause"] isEqual:inTwo ? @"explicit" : @"overwrite"] && [told[@"removed"] isEqual:@NO] && [told[@"cookie"][@"value"] isEqual:@"2"],
-          @"%@", told);
+    CHECK([told[@"cause"] isEqual:inTwo ? @"explicit" : @"overwrite"] && [told[@"removed"] isEqual:@NO] && [told[@"cookie"][@"value"] isEqual:@"2"]);
     NSNumber *then = @(floor([[NSDate date] timeIntervalSince1970]) + 300 * 86400);   // WebKit keeps none for more than 400 days
     set(@{@"url": @"http://unit.invalid/", @"name": @"two", @"value": @"3", @"expirationDate": then});
     change();
     set(@{@"value": @"it names no site"});
-    CHECK(failure != nil && [changes count] == 0, @"%@", changes);
+    CHECK(failure != nil && [changes count] == 0, @"%lu changes", (unsigned long)[changes count]);
 
-    CHECK([cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 2, @"%@", cookiesFor(@{@"url": @"http://unit.invalid/"}));
+    CHECK([cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 2);
     CHECK([cookiesFor(@{@"url": @"http://other.invalid/"}) count] == 0);
     CHECK([cookiesFor(@{@"domain": @"unit.inv"}) count] == 2);
     NSArray *two = cookiesFor(@{@"url": @"http://unit.invalid/", @"name": @"two"});
     CHECK([two count] == 1 && [two[0][@"domain"] isEqual:@"unit.invalid"] && [two[0][@"path"] isEqual:@"/"]
-          && [two[0][@"session"] isEqual:@NO] && [two[0][@"expirationDate"] isEqual:then], @"%@", two);
+          && [two[0][@"session"] isEqual:@NO] && [two[0][@"expirationDate"] isEqual:then], @"%lu matches", (unsigned long)[two count]);
 
     __block int removed = 0;
     [store removeCookieNamed:@"one" url:@"http://unit.invalid/" completion:^{ removed++; }];
     CHECK(waitFor(^BOOL { return removed > 0; }) && removed == 1);
     told = change();
-    CHECK([told[@"removed"] isEqual:@YES] && [told[@"cookie"][@"name"] isEqual:@"one"], @"%@", told);
+    CHECK([told[@"removed"] isEqual:@YES] && [told[@"cookie"][@"name"] isEqual:@"one"]);
     CHECK([cookiesFor(@{@"url": @"http://unit.invalid/"}) count] == 1);
     __block int cleared = 0;
     [store clearData:@[@"cookies"] origin:@"http://other.invalid" completion:^{ cleared++; }];
@@ -554,5 +555,5 @@ void useCookies(void) {
     set(@{@"url": @"http://unit.invalid/", @"name": @"unheard", @"value": @"1"});
     [store removeCookieNamed:@"unheard" url:@"http://unit.invalid/" completion:^{ removed++; }];
     letPass(0.3);
-    CHECK(removed == 2 && [changes count] == 0, @"%@", changes);
+    CHECK(removed == 2 && [changes count] == 0, @"%lu changes", (unsigned long)[changes count]);
 }
