@@ -383,7 +383,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     [self givePreloadsTo:window];
     _windows[windowId] = window;
     [_acceptor creationWasMade:accepted];
-    return @{@"windowId": windowId, @"partition": partition};
+    return @{@"windowId": windowId, @"partition": partition, @"state": [window lifecycleState]};
 }
 
 // The app forks a process of its own once it has this answer, and says so, or that it couldn't.
@@ -510,7 +510,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     [_acceptor creationWasMade:accepted];
     [_mainProcess emit:@"window.childCreated" payload:@{@"windowId": number, @"openerId": @([window windowId]),
         @"partition": partition, @"preferences": preferences, @"options": options, @"url": [request url], @"frameName": [request frameName] ?: @"",
-        @"viaLink": @([request viaLink]), @"features": [request features] ?: @{}}];
+        @"viaLink": @([request viaLink]), @"features": [request features] ?: @{}, @"state": [child lifecycleState]}];
     return [child page];
 }
 

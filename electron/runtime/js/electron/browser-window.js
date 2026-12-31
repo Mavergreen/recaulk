@@ -503,6 +503,14 @@ function createBrowserWindow(ctx) {
         }
       }
       this.webContents = new WebContents(this, session, made.partition === 'persist:' ? '' : made.partition || '');
+      const seeded = made && made.state && typeof made.state === 'object' ? made.state : {};
+      this.windowState = {
+        isVisible: !!seeded.isVisible,
+        isFocused: !!seeded.isFocused,
+        isMinimized: !!seeded.isMinimized,
+        isMaximized: !!seeded.isMaximized,
+        isFullScreen: !!seeded.isFullScreen,
+      };
       ctx.applySessionSettings(this.webContents);
       windows.set(this.id, this);
       // Apps hang lifecycle registration off these app-level events; without
@@ -637,9 +645,24 @@ function createBrowserWindow(ctx) {
       else load.resolve();
     }
     loadFile(file) { return this.loadURL('file://' + file); }
-    show() { ctx.channel.post('window.show', { windowId: this.id }); this.emit('show'); }
+    show() {
+      if (this.destroyed || this.isView) return;
+      const changed = !this.windowState.isVisible;
+      this.windowState.isVisible = true;
+      ctx.channel.post('window.show', { windowId: this.id });
+      if (changed) this.emit('show');
+    }
     showInactive() { this.show(); }
-    hide() { ctx.channel.post('window.hide', { windowId: this.id }); this.emit('hide'); }
+    hide() {
+      if (this.destroyed || this.isView) return;
+      const wasFocused = this.windowState.isFocused;
+      const wasVisible = this.windowState.isVisible;
+      this.windowState.isFocused = false;
+      this.windowState.isVisible = false;
+      ctx.channel.post('window.hide', { windowId: this.id });
+      if (wasFocused) this.emit('blur');
+      if (wasVisible) this.emit('hide');
+    }
     // The app is asked first, and the page only if the app lets it (EHWindow.m closeAfterPage). A listener that closes again and then
     // prevents has let it by the inner one, as in Electron (read, native_window.cc NotifyWindowCloseButtonClicked).
     // spec: Electron 28.3.3 and 44.12.2 (run 52016099374, unloads): close, then the page's beforeunload, destroyed, closed
@@ -725,11 +748,11 @@ function createBrowserWindow(ctx) {
       this.webContents.emit('responsive');
     }
     isDestroyed() { return this.destroyed; }
-    isVisible() { return !!this.state('isVisible'); }
-    isFocused() { return !!this.state('isFocused'); }
-    isMinimized() { return !!this.state('isMinimized'); }
-    isMaximized() { return !!this.state('isMaximized'); }
-    isFullScreen() { return !!this.state('isFullScreen'); }
+    isVisible() { return !this.destroyed && !!this.windowState.isVisible; }
+    isFocused() { return !this.destroyed && !!this.windowState.isFocused; }
+    isMinimized() { return !this.destroyed && !!this.windowState.isMinimized; }
+    isMaximized() { return !this.destroyed && !!this.windowState.isMaximized; }
+    isFullScreen() { return !this.destroyed && !!this.windowState.isFullScreen; }
     isDocumentEdited() { return !!this.state('isDocumentEdited'); }
     isAlwaysOnTop() { return !!this.state('isAlwaysOnTop'); }
     getOpacity() { return this.state('getOpacity') || 1; }
@@ -1135,19 +1158,42 @@ function createBrowserWindow(ctx) {
       lets(w, 'closed');
       if (!w.isView) ctx.windowClosed(w);
     },
-    'window.focus': (w) => w.emit('focus'),
+    'window.show': (w) => {
+      if (w.isView) return;
+      const changed = !w.windowState.isVisible;
+      w.windowState.isVisible = true;
+      if (changed) w.emit('show');
+    },
+    'window.hide': (w) => {
+      if (w.isView) return;
+      const wasFocused = w.windowState.isFocused;
+      const wasVisible = w.windowState.isVisible;
+      w.windowState.isFocused = false;
+      w.windowState.isVisible = false;
+      if (wasFocused) w.emit('blur');
+      if (wasVisible) w.emit('hide');
+    },
+    'window.focus': (w) => { w.windowState.isFocused = true; w.emit('focus'); },
     'window.enterFullScreen': (w) => {
+      w.windowState.isFullScreen = true;
       w.emit('enter-full-screen');
       w.webContents.emit('enter-html-full-screen');
     },
     'window.leaveFullScreen': (w) => {
+      w.windowState.isFullScreen = false;
       w.emit('leave-full-screen');
       w.webContents.emit('leave-html-full-screen');
     },
-    'window.minimize': (w) => w.emit('minimize'),
-    'window.restore': (w) => w.emit('restore'),
-    'window.maximize': (w) => w.emit('maximize'),
-    'window.unmaximize': (w) => w.emit('unmaximize'),
+    'window.minimize': (w) => {
+      const wasFocused = w.windowState.isFocused;
+      w.windowState.isFocused = false;
+      w.windowState.isMinimized = true;
+      if (wasFocused) w.emit('blur');
+      w.emit('minimize');
+    },
+    'window.restore': (w) => { w.windowState.isMinimized = false; w.emit('restore'); },
+    'window.maximize': (w) => { w.windowState.isMaximized = true; w.emit('maximize'); },
+    'window.unmaximize': (w) => { w.windowState.isMaximized = false; w.emit('unmaximize'); },
     'window.move': (w, p) => {
       if (typeof p.x === 'number') w.bounds.x = p.x;
       if (typeof p.y === 'number') w.bounds.y = p.y;
@@ -1165,12 +1211,13 @@ function createBrowserWindow(ctx) {
       editFlags: { canCut: !!p.isEditable, canCopy: !!p.selectionText,
                    canPaste: !!p.isEditable, canSelectAll: true },
     }),
-    'window.blur': (w) => w.emit('blur'),
+    'window.blur': (w) => { w.windowState.isFocused = false; w.emit('blur'); },
     'window.resize': (w, p) => {
       if (typeof p.width === 'number') w.bounds.width = p.width;
       if (typeof p.height === 'number') w.bounds.height = p.height;
       if (typeof p.x === 'number') w.bounds.x = p.x;
       if (typeof p.y === 'number') w.bounds.y = p.y;
+      if (typeof p.isMaximized === 'boolean') w.windowState.isMaximized = p.isMaximized;
       w.emit('resize');
     },
     'window.move': (w, p) => {

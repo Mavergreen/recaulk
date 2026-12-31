@@ -180,6 +180,9 @@ static BOOL EHReflowsDuringLiveResize(void) {
         [_window setReleasedWhenClosed:NO];
         [_window center];
         [self setFullScreenable:YES];
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        [nc addObserver:self selector:@selector(applicationDidHide:) name:NSApplicationDidHideNotification object:nil];
+        [nc addObserver:self selector:@selector(applicationDidUnhide:) name:NSApplicationDidUnhideNotification object:nil];
     }
 
     EHViewConfiguration *configuration = [[[EHViewConfiguration alloc] init] autorelease];
@@ -228,6 +231,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 }
 
 - (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_page setDelegate:nil];   // closing it can still report a load that ends, and no event may retain this object now
     [self teardown];
     [_page release]; [_window release]; [_responsesHeld release]; [_statuses release]; [_questions release]; [_partition release]; [_accepted release]; [_ownPreload release];
@@ -240,6 +244,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 // Closes the page and cuts every path back into this object.
 - (void)teardown {
     _closed = YES;             // also a view, which has no window to say so
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     for (id requestId in [_questions allKeys]) { [self answer:requestId with:NO]; }
     [_page close];
     [_window setDelegate:nil];
@@ -522,8 +527,21 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
 
 #pragma mark - Window lifecycle
 
+- (void)applicationDidHide:(NSNotification *)notification {
+    if (!_closed && _window && [_window isVisible])
+        [_mainProcess emit:@"window.hide" payload:@{@"windowId": @(_windowId)}];
+}
+
+- (void)applicationDidUnhide:(NSNotification *)notification {
+    if (!_closed && _window && [_window isVisible])
+        [_mainProcess emit:@"window.show" payload:@{@"windowId": @(_windowId)}];
+}
+
 - (void)bringForward {
     _showWhenReady = NO;
+    if (_closed || !_window) return;
+    // Emit window.show before makeKeyAndOrderFront: so a synchronous windowDidBecomeKey: sees isVisible() == true.
+    [_mainProcess emit:@"window.show" payload:@{@"windowId": @(_windowId)}];
     [_window makeKeyAndOrderFront:nil];
     [EHCurrentApplication() activateIgnoringOtherApps:YES];
 }
@@ -537,7 +555,19 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
 
 - (void)hideWindow {
     _showWhenReady = NO;
+    if (_closed || !_window) return;
     [_window orderOut:nil];
+    [_mainProcess emit:@"window.hide" payload:@{@"windowId": @(_windowId)}];
+}
+
+- (NSDictionary *)lifecycleState {
+    if (!_window) return @{@"isVisible": @NO, @"isFocused": @NO, @"isMinimized": @NO,
+                           @"isMaximized": @NO, @"isFullScreen": @NO};
+    return @{@"isVisible": @([_window isVisible]),
+             @"isFocused": @([_window isKeyWindow]),
+             @"isMinimized": @([_window isMiniaturized]),
+             @"isMaximized": @([_window isZoomed]),
+             @"isFullScreen": (([_window styleMask] & NSFullScreenWindowMask) != 0) ? @YES : @NO};
 }
 
 // The button and Cmd-W. The app hears `close` first, and may keep the window or ask to close it, on its own time: browser-window.js
@@ -588,7 +618,8 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
     return @{@"windowId": @(_windowId),
              @"width": @(frame.size.width), @"height": @(frame.size.height),
              @"x": @(frame.origin.x),
-             @"y": @(screenHeight - NSMaxY(frame))};
+             @"y": @(screenHeight - NSMaxY(frame)),
+             @"isMaximized": @([_window isZoomed])};
 }
 
 - (void)windowDidEnterFullScreen:(NSNotification *)notification {

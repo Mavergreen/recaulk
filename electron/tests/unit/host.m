@@ -88,6 +88,9 @@ static NSAppleEventDescriptor *gEvent;     // that the system has sent, and is b
 - (void)makeKeyAndOrderFront:(id)sender { visible = YES; [gCalls addObject:@"front"]; }
 - (void)orderOut:(id)sender { visible = NO; [gCalls addObject:@"out"]; }
 - (BOOL)isVisible { return visible; }
+- (BOOL)isKeyWindow { return NO; }
+- (BOOL)isMiniaturized { return NO; }
+- (BOOL)isZoomed { return NO; }
 - (NSUInteger)styleMask { return 0; }
 - (void)setDelegate:(id)delegate { if (!delegate) owner = nil; }
 - (void)close { visible = NO; [gCalls addObject:@"close"]; [owner windowWillClose:nil]; }
@@ -569,7 +572,8 @@ static void window_of_a_session(void) {
     [gEngine setKeepsApart:YES];
     CHECK([view() dataStore] == [gEngine store]);
     command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{@"store": @"persist:a"})});
-    EXPECT(@"engine dataStoreForPartition: \"persist:a\"", @"engine createView: 6", @"reply {partition: \"persist:a\", windowId: 6}");
+    EXPECT(@"engine dataStoreForPartition: \"persist:a\"", @"engine createView: 6",
+           @"reply {partition: \"persist:a\", state: {isFocused: false, isFullScreen: false, isMaximized: false, isMinimized: false, isVisible: false}, windowId: 6}");
     CHECK([view() dataStore] == [gEngine storeOf:@"persist:a"]);
 
     // A download that its page begins goes on in the same session, which needs its cookies
@@ -715,7 +719,7 @@ static void preload_error(void) {
     command(@"window.create", @{@"windowId": @6, @"options": options(), @"creation": creation(@{@"preload": @"/nonexistent/preload.js"})});
     EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 6",
            @"app told window.preloadError {error: \"the preload script could not be read\", preloadPath: \"/nonexistent/preload.js\"}",
-           @"reply {partition: \"\", windowId: 6}");
+           @"reply {partition: \"\", state: {isFocused: false, isFullScreen: false, isMaximized: false, isMinimized: false, isVisible: false}, windowId: 6}");
 }
 
 // The payload is gHome/app; a file that the app names is written there, and what stands for it in a creation is app/NAME
@@ -745,7 +749,8 @@ static void window_as_accepted(void) {
     NSString *made = [@"made " stringByAppendingString:standInText(effective)];
     NSString *asked = [NSString stringWithFormat:@"accept {decided: [], explicit: {sandbox: false}, %@, kind: \"browser-view\", "
         "opener: null, preload: \"app/asked.js\", store: \"two\"}", kHandlers];
-    EXPECT(asked, @"engine dataStoreForPartition: \"one\"", @"engine createView: 6", made, @"reply {partition: \"one\", windowId: 6}");
+    EXPECT(asked, @"engine dataStoreForPartition: \"one\"", @"engine createView: 6", made,
+           @"reply {partition: \"one\", state: {isFocused: false, isFullScreen: false, isMaximized: false, isMinimized: false, isVisible: false}, windowId: 6}");
     CHECK([[view() webPreferences] isEqual:effective], @"%@", [view() webPreferences]);
     CHECK([view() dataStore] == [gEngine storeOf:@"one"]);
     CHECK([preloadOf(view()) rangeOfString:@"the accepted one"].length && ![preloadOf(view()) rangeOfString:@"asked for"].length, @"%@", preloadOf(view()));
@@ -1014,7 +1019,8 @@ static void value_that_cannot_be_carried(void) {
            @"reply {refused: \"because of: {b: \"a function\", sandbox: \"a Date\"}\"}");
     [gApp setAcceptor:lenient];
     command(@"window.create", payload);
-    EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 6", @"reply {partition: \"\", windowId: 6}");
+    EXPECT(@"engine dataStoreForPartition: null", @"engine createView: 6",
+           @"reply {partition: \"\", state: {isFocused: false, isFullScreen: false, isMaximized: false, isMinimized: false, isVisible: false}, windowId: 6}");
     // Never the default session in place of the one that the app gave
     command(@"window.create", @{@"windowId": @8, @"options": options(), @"creation": creation(@{@"uncarried": @{@"partition": @"a Date"}})});
     EXPECT(@"reply {refused: \"The test host can't leave this out: partition\"}");
@@ -1077,12 +1083,16 @@ static void stays_closed_or_hidden(void) {
         shownWindow();
         if (way == 1) [[gApp windowWithId:kWindow] windowWillClose:nil];
         else if (way == 2) command(@"window.hide", @{@"windowId": @(kWindow)});
+        if (way == 2) CHECK([gCalls containsObject:@"app told window.hide {windowId: 5}"], @"%@", gCalls);
         [gCalls removeAllObjects];
         [view() finish:0 url:@"http://unit.invalid/"];
-        if (way) EXPECT(finished); else EXPECT(finished, @"front", @"activate");
+        if (way) EXPECT(finished);
+        else EXPECT(finished, @"app told window.show {windowId: 5}", @"front", @"activate");
     }
     command(@"window.show", @{@"windowId": @(kWindow)});   // hidden, but not for good
-    EXPECT(@"front", @"activate", @"reply null");
+    EXPECT(@"app told window.show {windowId: 5}", @"front", @"activate", @"reply null");
+    NSDictionary *state = [[gApp windowWithId:kWindow] lifecycleState];
+    CHECK([state[@"isVisible"] boolValue] && ![state[@"isFocused"] boolValue], @"%@", state);
 }
 
 // spec: electron/runtime/host/EHWindow.m view:didFinishLoadOfURL: -- EH_FORCE_SHOW is for a window that the app never showed
@@ -1408,6 +1418,7 @@ static void child_view(void) {
     CHECK([[gCalls lastObject] rangeOfString:@"openerId: 7"].location != NSNotFound);
     CHECK([[gCalls lastObject] rangeOfString:@"preferences: {partition:"].location != NSNotFound);
     CHECK([[gCalls lastObject] rangeOfString:@"windowId: 8"].location != NSNotFound);
+    CHECK([[gCalls lastObject] rangeOfString:@"state: {isFocused: false, isFullScreen: false, isMaximized: false, isMinimized: false, isVisible: false}"].location != NSNotFound, @"%@", [gCalls lastObject]);
     CHECK([[gCalls description] rangeOfString:@"browser http"].location == NSNotFound);
     [gCalls removeAllObjects];
     [gProcess setAnswer:^id(NSString *method, NSDictionary *payload) {

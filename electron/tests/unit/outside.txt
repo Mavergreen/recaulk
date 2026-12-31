@@ -34,7 +34,8 @@ function: this repository's own C
   EHJSONFirst EHJSONFree EHJSONInteger EHJSONIs EHJSONKey EHJSONMember EHJSONNext EHJSONParse EHJSONString EHJSONText EHJSONTypeOf
   EHObserveEvent EHPayloadPath EHTextAdd EHTextString EHTextValue
 function: constants of the system's
-  CGPointZero CGRectNull NSApp NSApplicationDidChangeScreenParametersNotification NSCalibratedRGBColorSpace NSCocoaErrorDomain
+  CGPointZero CGRectNull NSApp NSApplicationDidChangeScreenParametersNotification NSApplicationDidHideNotification
+  NSApplicationDidUnhideNotification NSCalibratedRGBColorSpace NSCocoaErrorDomain
   NSEventTrackingRunLoopMode NSFileSize NSFilenamesPboardType NSFindPboard NSHTTPCookieDomain NSHTTPCookieExpires
   NSHTTPCookieManagerCookiesChangedNotification NSHTTPCookieName NSHTTPCookiePath NSHTTPCookieSecure NSHTTPCookieValue
   NSImageCompressionFactor NSLocaleCountryCode NSLocalizedDescriptionKey NSLocalizedFailureReasonErrorKey
@@ -98,7 +99,7 @@ class: a value, or something of this process alone
   NSPropertyListSerialization NSRunningApplication NSScanner NSScreen NSSet NSString NSThread NSURL NSURLRequest NSUUID
   NSUserNotification NSValue NSView
 message: the host defines these too, or a page's view does what they say to its own page
-  cancel: cancelTracking cancelTrackingWithoutAnimation configuration copy: cut: delegate delete: dockMenu download:didFailWithError:
+  applicationDidHide: applicationDidUnhide: cancel: cancelTracking cancelTrackingWithoutAnimation configuration copy: cut: delegate delete: dockMenu download:didFailWithError:
   download:didReceiveResponse: downloadDidBegin: downloadDidFinish: draggingEntered: hitTest: message paste: pasteAsPlainText:
   performDragOperation: resizeWithOldSuperviewSize: selectAll: selectWord: setDelegate: stop stopSpeaking: tryToPerform:with:
 message: from the user's own cookies and cache of addresses, only reads; what is removed is the program's cache

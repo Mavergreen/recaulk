@@ -1002,6 +1002,96 @@ const cases = {
     }
   },
 
+  // spec: Task 8B -- window lifecycle getters are seeded at creation and updated by events without polling window.state
+  async 'window lifecycle state is event-driven across transitions, close, and multiple windows'() {
+    const host = start();
+    const { BrowserWindow } = host.electron;
+    host.answers['window.create'] = ({ windowId }) => ({
+      windowId, partition: '',
+      state: windowId === 1
+        ? { isVisible: true, isFocused: true, isMinimized: false, isMaximized: false, isFullScreen: false }
+        : { isVisible: false, isFocused: false, isMinimized: false, isMaximized: false, isFullScreen: false },
+    });
+    const first = new BrowserWindow();
+    const second = new BrowserWindow();
+    const seen = [];
+    for (const ev of ['show', 'hide', 'focus', 'blur', 'minimize', 'restore', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) {
+      first.on(ev, () => seen.push(`1:${ev}`));
+      second.on(ev, () => seen.push(`2:${ev}`));
+    }
+    const readAll = (w) => ({
+      v: w.isVisible(), f: w.isFocused(), min: w.isMinimized(), max: w.isMaximized(), fs: w.isFullScreen(),
+    });
+    host.asked = [];
+    assert.deepStrictEqual(readAll(first), { v: true, f: true, min: false, max: false, fs: false });
+    assert.deepStrictEqual(readAll(second), { v: false, f: false, min: false, max: false, fs: false });
+    assert.strictEqual(first.isNormal(), true);
+
+    host.emit('window.blur', { windowId: first.id });
+    host.emit('window.show', { windowId: second.id });
+    host.emit('window.show', { windowId: second.id });   // duplicate event does not double-emit
+    host.emit('window.focus', { windowId: second.id });
+    host.emit('window.minimize', { windowId: first.id });
+    host.emit('window.maximize', { windowId: second.id });
+    host.emit('window.enterFullScreen', { windowId: second.id });
+    assert.deepStrictEqual(readAll(first), { v: true, f: false, min: true, max: false, fs: false });
+    assert.deepStrictEqual(readAll(second), { v: true, f: true, min: false, max: true, fs: true });
+    assert.strictEqual(first.isNormal(), false);
+    assert.strictEqual(second.isNormal(), false);
+
+    host.emit('window.restore', { windowId: first.id });
+    host.emit('window.unmaximize', { windowId: second.id });
+    host.emit('window.leaveFullScreen', { windowId: second.id });
+    second.hide();
+    host.emit('window.hide', { windowId: second.id });   // host confirmation does not double-emit
+    assert.deepStrictEqual(readAll(first), { v: true, f: false, min: false, max: false, fs: false });
+    assert.deepStrictEqual(readAll(second), { v: false, f: false, min: false, max: false, fs: false });
+
+    // window.resize carries authoritative isMaximized state to avoid manual-drag drift.
+    host.emit('window.resize', { windowId: first.id, isMaximized: true });
+    assert.strictEqual(first.isMaximized(), true);
+    host.emit('window.resize', { windowId: first.id, isMaximized: false });
+    assert.strictEqual(first.isMaximized(), false);
+
+    // minimize clears stale focus.
+    host.emit('window.focus', { windowId: first.id });
+    assert.strictEqual(first.isFocused(), true);
+    host.emit('window.minimize', { windowId: first.id });
+    assert.strictEqual(first.isFocused(), false);
+    assert.strictEqual(first.isMinimized(), true);
+
+    // show/hide are no-ops on destroyed windows and windowless views (guarded even if invoked via prototype).
+    const view = new host.electron.BrowserView();
+    host.sent = [];
+    assert.strictEqual(view.show, undefined);
+    assert.strictEqual(view.hide, undefined);
+    host.emit('window.show', { windowId: view.id });
+    assert.deepStrictEqual(host.sent.filter((f) => f.m === 'window.show' || f.m === 'window.hide'), []);
+
+    // window.childCreated seeds lifecycle state.
+    const { childId } = host.channel.handlers.get('window.openRequest')({ windowId: second.id, child: true, url: 'about:blank' });
+    host.emit('window.childCreated', {
+      windowId: childId, openerId: second.id, partition: '', options: {}, url: 'about:blank', frameName: '', viaLink: false,
+      state: { isVisible: true, isFocused: true, isMinimized: false, isMaximized: false, isFullScreen: false },
+    });
+    const adopted = BrowserWindow.fromId(childId);
+    assert.deepStrictEqual(readAll(adopted), { v: true, f: true, min: false, max: false, fs: false });
+
+    host.emit('window.closed', { windowId: first.id });
+    host.sent = [];
+    first.show();
+    first.hide();
+    assert.deepStrictEqual(host.sent.filter((f) => f.m === 'window.show' || f.m === 'window.hide'), []);
+    assert.deepStrictEqual(readAll(first), { v: false, f: false, min: false, max: false, fs: false });
+    assert.deepStrictEqual(readAll(second), { v: false, f: false, min: false, max: false, fs: false });
+    assert.deepStrictEqual(host.asked.filter(([m]) => m === 'window.state'), []);
+    assert.deepStrictEqual(seen, [
+      '1:blur', '2:show', '2:focus', '1:minimize', '2:maximize', '2:enter-full-screen',
+      '1:restore', '2:unmaximize', '2:leave-full-screen', '2:blur', '2:hide',
+      '1:focus', '1:blur', '1:minimize',
+    ]);
+  },
+
   // spec: electron/runtime/host/EHMainProcess.h stopWithCompletion: -- the host asks for it by closing the channel
   async "the app's process ends with the channel, whatever the app has for process.exit"() {
     let code = null;

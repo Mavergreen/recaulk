@@ -43,4 +43,6 @@
 // Whether AppKit will let this window enter full screen.
 - (void)setFullScreenable:(BOOL)fullScreenable;
 - (BOOL)isFullScreenable;
+// Initial snapshot of visibility, focus, minimized, maximized, and fullscreen state.
+- (NSDictionary *)lifecycleState;
 @end
