@@ -204,7 +204,9 @@ static NSError *failure(NSInteger code, NSString *description) {
         [_delegate mainProcess:self didExitWithStatus:EHExitStatusUnknown];
         return;
     }
-    for (void (^completion)(int) in _stopCompletions) completion(EHExitStatusUnknown);
+    for (void (^completion)(int) in _stopCompletions) {
+        completion(EHExitStatusUnknown);
+    }
     [_stopCompletions removeAllObjects];
 }
 

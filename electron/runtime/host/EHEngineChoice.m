@@ -26,7 +26,10 @@ id<EHEngine> EHMakeEngine(NSString *name, NSDictionary *told, NSError **error) {
     [setup setObserve:told[@"observe"]];
     // Without its row no preload would run, and nothing would say so
     if (engine && ![setup surface]) {
-        if (error) *error = failure([NSString stringWithFormat:@"it doesn't know what Electron %@ gives a preload", told[@"versions"][@"electron"]]);
+        if (error) {
+            NSDictionary *versions = [setup versions];
+            *error = failure([NSString stringWithFormat:@"it doesn't know what Electron %@ gives a preload", versions[@"electron"]]);
+        }
         return nil;
     }
     return engine;

@@ -499,9 +499,12 @@ static NSDictionary *rulesOf(NSString *kind) {
     NSDictionary *rules = rulesOf(kind);
     NSLog(@"[host] view %ld: a message was refused: %@", (long)_viewId, rules ? kind : @"of no known kind");
     // Only what is known to be a page's that was here: a made-up token is no late message.
-    if (origin && rules && [_setup observe]) {
-        NSArray *words = @[@"invoke", @"send", @"sync", @"sync-unanswered", @"to-host"];
-        [_setup observe](@"late-message-refused", @{@"count": @1, @"message": [words containsObject:kind] ? kind : @"private", @"origin": originClass(origin)});
+    if (origin && rules) {
+        void (^observe)(NSString *, NSDictionary *) = [_setup observe];
+        if (observe) {
+            NSArray *words = @[@"invoke", @"send", @"sync", @"sync-unanswered", @"to-host"];
+            observe(@"late-message-refused", @{@"count": @1, @"message": [words containsObject:kind] ? kind : @"private", @"origin": originClass(origin)});
+        }
     }
     return nil;
 }
@@ -535,7 +538,8 @@ static NSDictionary *rulesOf(NSString *kind) {
         // The prompt did reach the app after all
         if (message[@"id"] && [document->asked containsObject:message[@"id"]]) return nil;
         if (message[@"id"]) [document->asked addObject:message[@"id"]];
-        if ([_setup observe]) [_setup observe](@"sync-unanswered", @{@"count": @1, @"origin": originClass(origin)});
+        void (^observe)(NSString *, NSDictionary *) = [_setup observe];
+        if (observe) observe(@"sync-unanswered", @{@"count": @1, @"origin": originClass(origin)});
     }
     _message = [message retain];
     if (kind) *kind = said;

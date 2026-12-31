@@ -340,14 +340,18 @@ static NSString *const kBehindHTTPOnly = @"The cookie would have overwritten an 
     if (!before) return;
     NSArray *set = cookie ? keyOf(cookie) : nil;
     // Not kept, or changed again already: then it is a change like any other
-    if (set && ![now[set][@"value"] isEqual:[cookie value]]) set = nil;
+    if (set) {
+        NSDictionary *entry = now[set];
+        if (![entry[@"value"] isEqual:[cookie value]]) set = nil;
+    }
     NSMutableArray *changes = [NSMutableArray array];
     double time = [[NSDate date] timeIntervalSince1970];
     for (NSArray *key in before) {
         if (!now[key]) {
-            NSNumber *end = before[key][@"expirationDate"];
+            NSDictionary *entry = before[key];
+            NSNumber *end = entry[@"expirationDate"];
             NSString *cause = [gone containsObject:key] ? @"explicit" : end && [end doubleValue] <= time ? @"expired" : @"expired-overwrite";
-            [changes addObject:@{@"cookie": before[key], @"cause": cause, @"removed": @YES}];
+            [changes addObject:@{@"cookie": entry, @"cause": cause, @"removed": @YES}];
         }
     }
     for (NSArray *key in now) {

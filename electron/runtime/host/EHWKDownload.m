@@ -118,7 +118,9 @@ static NSError *failed(NSInteger code, NSString *text) {
     _cancels = [[NSMutableArray alloc] initWithObjects:completion, nil];
     [_native cancel:^(NSData *resumeData) {
         [self end];
-        for (void (^each)(NSData *) in _cancels) each([resumeData length] ? resumeData : nil);
+        for (void (^each)(NSData *) in _cancels) {
+            each([resumeData length] ? resumeData : nil);
+        }
         [_cancels removeAllObjects];   // they may hold this
     }];
     if (_answer) _answer(nil, NO);   // WebKit throws if a handler of its own is never called
@@ -180,11 +182,13 @@ static NSDictionary *listOf(NSData *data) {
     return [list isKindOfClass:[NSDictionary class]] ? list : nil;
 }
 NSString *EHWKResumeURL(NSData *resumeData) {
-    NSString *url = listOf(resumeData)[@"NSURLSessionDownloadURL"];
+    NSDictionary *list = listOf(resumeData);
+    NSString *url = list[@"NSURLSessionDownloadURL"];
     return [url isKindOfClass:[NSString class]] ? url : @"";
 }
 long long EHWKResumeOffset(NSData *resumeData) {
-    NSNumber *offset = listOf(resumeData)[@"NSURLSessionResumeBytesReceived"];
+    NSDictionary *list = listOf(resumeData);
+    NSNumber *offset = list[@"NSURLSessionResumeBytesReceived"];
     return [offset isKindOfClass:[NSNumber class]] ? [offset longLongValue] : 0;
 }
 

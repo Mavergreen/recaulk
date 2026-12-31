@@ -477,7 +477,8 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     // Check both the request and its effective store before sharing a configuration.
     NSString *partition = [window partition];
     for (NSDictionary *given in [hooks allValues]) {
-        for (id wanted in @[given[@"store"], given[@"explicit"][@"partition"] ?: [NSNull null]]) {
+        NSDictionary *explicitPrefs = given[@"explicit"];
+        for (id wanted in @[given[@"store"], explicitPrefs[@"partition"] ?: [NSNull null]]) {
             if (wanted == [NSNull null]) continue;
             if (!sameChildPartition(wanted, partition)) return nil;
         }
@@ -2321,7 +2322,8 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 }
 
 - (BOOL)hasWebRequestListenerFor:(NSString *)stage url:(NSString *)url partition:(NSString *)partition {
-    NSArray *patterns = _webRequestFilters[partition ?: @""][stage];
+    NSDictionary *stageFilters = _webRequestFilters[partition ?: @""];
+    NSArray *patterns = stageFilters[stage];
     if (!patterns) return NO;
     if (![patterns count]) return YES;          // no filter means every URL
     for (NSString *pattern in patterns) {
@@ -2409,7 +2411,9 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 - (BOOL)pauseDownload:(NSNumber *)key {
     NSMutableDictionary *info = _downloadInfo[key];
     if (_pausing[key]) {   // whatever was to resume it after that won't now
-        for (EHReply resumed in _pausing[key]) resumed(@{@"resumed": @NO}, nil);
+        for (EHReply resumed in _pausing[key]) {
+            resumed(@{@"resumed": @NO}, nil);
+        }
         [_pausing[key] removeAllObjects];
         return YES;
     }

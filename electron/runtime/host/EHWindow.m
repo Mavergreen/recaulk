@@ -93,7 +93,9 @@ static void EHSetPagesFrozen(NSView *view, BOOL frozen) {
         else [ground releaseGround];
         [page setFrozen:frozen];
     }
-    for (NSView *child in [view subviews]) EHSetPagesFrozen(child, frozen);
+    for (NSView *child in [view subviews]) {
+        EHSetPagesFrozen(child, frozen);
+    }
 }
 
 // EH_LIVE_RESIZE=1 lays the page out on every step of a drag instead, which is
