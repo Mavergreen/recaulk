@@ -1321,3 +1321,26 @@ cannot distinguish the two on those Electron versions. All six visible
 permission controls reported a call to the handler and error 1 on denial.
 The two no-handler answers still differed from the runtime policy as
 expected. These records were kept out of the acceptance references.
+
+### P6 cookie readback on 2026-12-30
+
+Two local windowless probes on 10.9.5 used SDK 10.11 and a fresh
+nonpersistent store for each page. In the private P6 scratch directory,
+`python3 -B jar.py` tested `eapp://bundle` and `eapp://bundle.test`.
+`python3 -B matched.py` tested `eapp://127.0.0.1`. Both used HTTP on
+127.0.0.1 as a control. Each tried a direct write and a write after
+calling `pushState` and `history.back()`.
+
+The probes set `document.cookie` to `stage2=kept` and read it immediately
+and again after 1.5 seconds. They counted matching cookies through
+`WKHTTPCookieStore`, inserted the same cookie natively, counted again
+and read the page once more.
+
+| Scheme | Both page reads | Native count before insertion | After insertion | Final page read |
+| --- | --- | ---: | ---: | --- |
+| eapp (six cases) | Empty | 0 | 1 | Empty |
+| HTTP (four controls) | stage2=kept | 1 | 1 | stage2=kept |
+
+All pages reported `navigator.cookieEnabled` as true. Neither the delay
+nor native insertion restored page readback in these cases. P6 still
+blocks scheme privileges.
