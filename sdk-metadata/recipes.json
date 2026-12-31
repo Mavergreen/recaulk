@@ -19776,6 +19776,20 @@
           "new": "@protocol NSPasteboardTypeOwner <NSObject>\n- (void)pasteboard:(NSPasteboard *)sender provideDataForType:(NSPasteboardType)type;\n@optional\n- (void)pasteboardChangedOwner:(NSPasteboard *)sender;\n@end\n@interface NSObject(NSPasteboardOwner)"
         }
       ]
+    },
+    {
+      "id": "iokit-main-port-v1",
+      "header": "System/Library/Frameworks/IOKit.framework/Versions/A/Headers/IOKitLib.h",
+      "sha256": "175fe11d9b0bebaa3ce46ce2f028ec428c6e4c08643a98496a663c30036ca96b",
+      "aliases": [
+        "System/Library/Frameworks/IOKit.framework/Headers/IOKitLib.h"
+      ],
+      "replacements": [
+        {
+          "old": "kern_return_t\nIOMasterPort( mach_port_t\tbootstrapPort,\n\t      mach_port_t *\tmasterPort );",
+          "new": "kern_return_t\nIOMasterPort( mach_port_t\tbootstrapPort,\n\t      mach_port_t *\tmasterPort );\n#define IOMainPort IOMasterPort"
+        }
+      ]
     }
   ]
 }
