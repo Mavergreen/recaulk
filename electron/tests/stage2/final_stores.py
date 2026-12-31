@@ -107,9 +107,11 @@ def measure(port, storage_launches):
     import json
     import os
     import shutil
+    import sys
     import tempfile
     loader.check_location()
     home = tempfile.mkdtemp(prefix='stage2-named.')
+    complete = False
     try:
         bundle = os.path.join(home, 'named.app')
         shutil.copytree(os.path.join(loader.HERE, 'loader', 'named.app'), bundle)
@@ -143,6 +145,12 @@ def measure(port, storage_launches):
                 report['launches'].append(dict(receipt=row['receipt'], content=row['runtime']['content']))
             if event == {'kind': 'configuration-created', 'creation': 'browser-window', 'class': 'A1-sandboxed'}:
                 report['windows'] += 1
+        complete = True
         return report
     finally:
-        shutil.rmtree(home)
+        try:
+            loader.remove_home(home)
+        except EnvironmentError as error:
+            if complete:
+                raise
+            sys.stderr.write('converted store cleanup failed %s %s\n' % (home, error))
