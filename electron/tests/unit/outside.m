@@ -168,9 +168,37 @@ static IMP fakeOf(SEL selector) {
     return (IMP)nothing;
 }
 
+// The shared jar and its write methods are stood in for independently. Returning the real
+// jar in the guest would still discard both writes without this exception.
+static __thread NSHTTPCookieStorage *guestJar;
+
+static void withCookieJar(NSHTTPCookieStorage *jar, void (*use)(void)) {
+    guestJar = jar;
+    @try { use(); }
+    @finally { guestJar = nil; }
+}
+
+BOOL withGuestCookieWrites(void (*use)(void)) {
+    const char *asked = getenv("RECAULK_ELECTRON_PROBES");
+    if (guestJar || !asked || strcmp(asked, "true") || !hasScratchHome()
+        || access("/usr/local/sbin/guest-macosx-shutdown", X_OK) != 0) return NO;
+    NSHTTPCookieStorage *jar = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+    if (![jar isKindOfClass:[NSHTTPCookieStorage class]]) return NO;
+    withCookieJar(jar, use);
+    return YES;
+}
+
+static IMP cookieGuard(SEL selector, IMP original) {
+    return imp_implementationWithBlock(^(id jar, NSHTTPCookie *cookie) {
+        if (jar == guestJar && [[cookie domain] isEqualToString:@"unit.invalid"])
+            ((void (*)(id, SEL, NSHTTPCookie *))original)(jar, selector, cookie);
+        else nothing(jar, selector);
+    });
+}
+
 // Also in each class below it that has its own, such as AppKit's private ones, but not in this program's. owner Nil: in any class.
 static BOOL standInAt(Class owner, SEL selector, Class *all, unsigned count, BOOL ofClass) {
-    IMP fake = fakeOf(selector);
+    IMP fake = fakeOf(selector), wanted = fake;
     if (owner && !class_getInstanceMethod(owner, selector)) return NO;
     BOOL any = NO;
     const char *program = class_getImageName(objc_getClass("EHApp"));
@@ -185,10 +213,17 @@ static BOOL standInAt(Class owner, SEL selector, Class *all, unsigned count, BOO
         for (unsigned m = 0; m < methods; m++) has = has || method_getName(its[m]) == selector;
         free(its);
         if (!has) continue;
-        class_replaceMethod(each, selector, fake, method_getTypeEncoding(class_getInstanceMethod(each, selector)));
+        Method method = class_getInstanceMethod(each, selector);
+        IMP replacement = fake;
+        if (selector == @selector(setCookie:) || selector == @selector(deleteCookie:))
+            replacement = cookieGuard(selector, method_getImplementation(method));
+        if (!replacement) return NO;
+        if (each == owner) wanted = replacement;
+        class_replaceMethod(each, selector, replacement, method_getTypeEncoding(method));
+        if (class_getMethodImplementation(each, selector) != replacement) return NO;
         any = YES;
     }
-    return any && (!owner || class_getMethodImplementation(owner, selector) == fake);
+    return any && (!owner || class_getMethodImplementation(owner, selector) == wanted);
 }
 
 // platform: CFFIXED_USER_HOME moves NSHomeDirectory() on 10.9, and HOME alone doesn't

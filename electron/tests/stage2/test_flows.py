@@ -4,6 +4,7 @@
 #       stand-in that is neither Electron nor WebKit. It finds slips in the fixtures. What Electron does stays unknown here
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -27,6 +28,18 @@ class Flows(unittest.TestCase):
                       mock.patch.object(r, 'free_port', return_value=31000)):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def test_dotted_loopback_keeps_its_origin(self):
+        env = dict(os.environ, STAND_IN_SOCKETS=json.dumps([['127.0.0.1:31001', 'control']]))
+        subprocess.run(['node', '-e', """
+            const assert = require('assert');
+            const local = require('./stand-in/local.js');
+            const url = new URL('http://localhost.:31001/open');
+            assert.strictEqual(local.socketPath(url), 'control');
+            assert.strictEqual(url.origin, 'http://localhost.:31001');
+            assert.throws(() => local.socketPath('http://localhost.example:31001/open'), /unknown fixture/);
+            assert.throws(() => local.socketPath('http://localhost.:31002/open'), /unknown fixture/);
+        """], env=env, cwd=HERE, check=True)
 
     def test_child_reaches_both_parent_servers(self):
         answer = self.question('switches', '')['notes']['no switch']

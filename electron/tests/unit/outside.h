@@ -12,3 +12,6 @@
 BOOL standInForOutside(NSMutableArray *calls);
 // Also checked before the disposable guest runs its real paste tests.
 BOOL hasScratchHome(void);
+
+// Only for the disposable guest's WebKit1 round trip. All other cookie writes stay stood in for.
+BOOL withGuestCookieWrites(void (*use)(void));

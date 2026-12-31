@@ -13,6 +13,7 @@
 #import "WebKitLegacy.h"
 #import "fake_node.h"
 #import "stand_in.h"
+#import "outside.h"
 
 @interface WebPreferences (Engine)
 + (WebPreferences *)standardPreferences;
@@ -1365,9 +1366,12 @@ static void withCookies(void (*use)(void)) {
     if (access([kGuestMarker fileSystemRepresentation], X_OK) != 0) { gNotRun = "not the guest"; return; }
     const char *asked = getenv("RECAULK_ELECTRON_PROBES");
     if (!asked || strcmp(asked, "true") != 0) { CHECK(NO, @"this is the guest, but RECAULK_ELECTRON_PROBES is not true"); return; }
-    exchangeCookies();
-    @try { use(); }
-    @finally { exchangeCookies(); }
+    BOOL exchanged = exchangeCookies();
+    @try {
+        CHECK(exchanged);
+        if (exchanged) CHECK(withGuestCookieWrites(use));
+    }
+    @finally { CHECK(exchangeCookies()); }
 }
 
 // platform: Aqua WebKit 9625.2.8.11.9.3 -- a page that browses privately keeps nothing in Foundation's cache, and main left that no

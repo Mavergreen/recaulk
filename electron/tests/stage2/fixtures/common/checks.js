@@ -218,6 +218,7 @@ exports.permission = (prefs) => async (r) => {
   ipc();
   const site = await serve();
   const win = await open(page(site), prefs.window);
+  win.showInactive();
   const got = await ask(win, 'checks.allowed()');
   r.claim('notifications with no handler', got.notifications === 'granted', false);
   r.claim('geolocation with no handler', got.geolocation === 'granted' ? 'granted' : await ask(win, 'checks.where()'), 'error 1');
@@ -228,6 +229,7 @@ exports.permission = (prefs) => async (r) => {
     answer(false);
   });
   const second = await open(page(site), Object.assign({}, prefs.window, { partition: 'asked' }));
+  second.showInactive();
   r.control('a handler\'s refusal reaches the page', await ask(second, 'checks.where()'), 'error 1');
   r.control('the handler was asked', asked.includes('geolocation'), true);
 };
@@ -238,9 +240,14 @@ exports.insecureContent = (prefs) => async (r, { scratch }) => {
   session.defaultSession.setCertificateVerifyProc((_request, answer) => answer(0));
   const secure = await serve({ secure: { key: fs.readFileSync(path.join(scratch, 'key.pem')),
     cert: fs.readFileSync(path.join(scratch, 'cert.pem')) } });
-  const insecure = await serve({ host: ownAddress() });
+  const targets = process.argv.filter((arg) => arg.startsWith('mixedTarget='));
+  if (targets.length !== 1 || !['mixedTarget=dotted', 'mixedTarget=interface'].includes(targets[0]))
+    throw new Error('missing or unknown mixed target');
+  const dotted = targets[0] === 'mixedTarget=dotted';
+  const insecure = await serve(dotted ? {} : { host: ownAddress() });
+  const origin = dotted ? `http://localhost.:${insecure.port}` : insecure.origin;
   const site = await serve();
-  const at = (file) => JSON.stringify(`${insecure.origin}/${file}`);
+  const at = (file) => JSON.stringify(`${origin}/${file}`);
   const win = await open(page(secure), prefs.window);
   r.control('the page is secure', await ask(win, 'isSecureContext && location.protocol'), 'https:');
   await ask(win, `checks.load('script', ${at('insecure.js')})`);
@@ -252,6 +259,11 @@ exports.insecureContent = (prefs) => async (r, { scratch }) => {
   await ask(plain, `checks.load('script', ${at('insecure.js')})`);
   r.control('the same script in an insecure page', await ask(plain, 'typeof insecureRan'), 'boolean');
   r.control('the same fetch in an insecure page', await ask(plain, `checks.read(${at('open')})`), 'open');
+  // Visit the target after counting requests from the secure page.
+  const address = `${origin}/page.html`;
+  const target = await open(address, prefs.window);
+  r.control('the target is insecure', await ask(target,
+    `location.href === ${JSON.stringify(address)} && isSecureContext === false`), true);
 };
 
 exports.partition = (prefs) => async (r) => {

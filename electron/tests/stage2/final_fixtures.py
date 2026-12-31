@@ -155,6 +155,14 @@ def check_pin(slug, calls):
             raise ValueError('missing or mismatched guest HTTPS certificate')
 
 
+def launch_words(slug, step, inputs, data, scratch):
+    words = ['fixture=' + slug, 'step=%d' % step, 'port=%d' % inputs['port'], 'token=' + inputs['token'],
+             'data=' + data, 'scratch=' + scratch]
+    if slug == 'browser-window-insecure-content':
+        words.append('mixedTarget=dotted')
+    return words
+
+
 def start(home, version, cell, slug, step, inputs, limit):
     loader.check_location()
     name = cell['class'] + '.app'
@@ -176,8 +184,7 @@ def start(home, version, cell, slug, step, inputs, limit):
     for path in (log, calls):
         if os.path.exists(path):
             os.remove(path)
-    words = ['fixture=' + slug, 'step=%d' % step, 'port=%d' % inputs['port'], 'token=' + inputs['token'],
-             'data=' + data, 'scratch=' + scratch]
+    words = launch_words(slug, step, inputs, data, scratch)
     stores = slug == 'browser-window-default-store'
     with tempfile.TemporaryFile() as output:
         code, _ = loader.invoke(bundle, stores=stores, arguments=words, stdout=output, limit=limit)
