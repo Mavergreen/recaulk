@@ -99,6 +99,7 @@ passes without it.
 | AWK-16 | Public notifications permission delegate | Run B `52170335420`, Stage 2 plan Task 11 | Denied and reported `unavailable` (only private selector exists) | Public delegate handles notification permission requests |
 | AWK-17 | Custom scheme upload body stream | `EHWKSchemes.m:95` | Refuses custom-scheme uploads with `NSURLErrorRequestBodyStreamExhausted` when `HTTPBody` is nil | `WKURLSchemeTask` exposes readable upload body / stream data |
 | AWK-18 | Storage flush timing on view close | `probe.m:1262`, Run C `3114a75` | Probe/fixture notes async disk flush after view close; converted store cleanup retries `Errno 66` without repeating launches | Deterministic flush or completion guarantee on `WKWebsiteDataStore` / view teardown |
+| AWK-19 | Granular custom-scheme privilege flags (`standard` / `secure` / `fetch` / `CORS`) | Task 17 10.9.5 probe (2026-12-31) | Aqua WebKit grants `isSecureContext=true`, `fetch`, `pushState`, `localStorage`, `indexedDB`, `crypto.subtle`, `serviceWorker`, and CORS to any `setURLSchemeHandler:` scheme even without `_registerURLSchemeAsSecure:` | Embedder can withhold `secure`, `fetch`, and `CORS` independently per scheme; until then, Task 17 must only admit whole privilege lists that already declare those privileges |
 
 ## Related already-recorded Electron policy differences (not Aqua WebKit bugs)
 

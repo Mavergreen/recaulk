@@ -1459,3 +1459,30 @@ Two items remain non-PASS in `stage2-final`:
 
 See `tests/electron/aqua-webkit-needs.md` for the full list of Aqua
 WebKit upstream needs, current deviations, and removal triggers.
+
+### Task 17 custom-scheme privilege matrix on 2026-12-31
+
+Following Option 2 approval for AWK-01 (P6), two local 10.9.5 probes
+tested `eapp://bundle` with `setURLSchemeHandler:forURLScheme:` both
+with and without `_registerURLSchemeAsSecure:@"eapp"`, plus an
+`http://127.0.0.1` foreign-origin page and a second store with no
+handler.
+
+| Condition | `origin` | `isSecureContext` | `pushState` | `fetch` | `localStorage` | `indexedDB` | `crypto.subtle` | `serviceWorker` | Foreign fetch (no CORS) | Cross-session |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Without `_registerURLSchemeAsSecure:` | `eapp://bundle` | `true` | `/pushed` | `ok` | `v` | `v` | `ok` | `object` | `BLOCKED` | empty |
+| With `_registerURLSchemeAsSecure:` | `eapp://bundle` | `true` | `/pushed` | `ok` | `v` | `v` | `ok` | `object` | `BLOCKED` | empty |
+
+CORS probes between `eapp://bundle` and `http://127.0.0.1` enforced
+headers both ways: with `Access-Control-Allow-Origin: *`, both
+`eapp -> http` (`HTTP-CORS-OK`) and `http -> eapp` (`CORS-OK`) passed;
+without the header, both were `BLOCKED`. A simple Python WebSocket
+upgrade handler returned `err` (UNVERIFIED against a full WebSocket
+server; Run B `52170335420` already measured P6 loopback WebSocket).
+
+Because Aqua WebKit grants `secure`, `fetch`, `pushState`, storage,
+`crypto.subtle`, `serviceWorker`, and CORS even without
+`_registerURLSchemeAsSecure:` (AWK-19), Task 17 may only admit whole
+privilege items that already include those capabilities, never `none`
+or `standard` alone. `document.cookie` / `Set-Cookie` remains `partial`
+(AWK-01).
