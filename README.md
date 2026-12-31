@@ -280,9 +280,6 @@ Twenty-eight groups each have a root of their own, thirteen of class methods and
   `- (CGContextRef)CGContext` in a category when using the 10.9 SDK. The constructor above remains independent. The [Intel reference probe](https://github.com/Mavergreen/recaulk/actions/runs/50117254742)
   compiled with `xcrun clang -fobjc-arc accessors.m -framework Cocoa -framework CoreServices -o accessors`.
   Running `./accessors` on macOS 15.8.3 printed `bitmap=1 same=1` for a bitmap context.
-- `___recaulk_objc_activate_screen_safe_area` (AppKit) supplies `-[NSScreen safeAreaInsets]`
-  only when absent. The fallback returns zero on all four sides, so the display has no
-  hardware cutout. It leaves menu bar and Dock accounting to `visibleFrame`.
 - `___recaulk_objc_activate_text_field_factories` (AppKit) adds `NSTextField`'s
   `labelWithString:`, `wrappingLabelWithString:`, `labelWithAttributedString:` and
   `textFieldWithString:`. Labels use Mavericks' control text color. The editable
@@ -444,7 +441,6 @@ the roots itself, for example `-Wl,-u,___recaulk_objc_activate`.
 | `color` | `___recaulk_objc_activate_color` | `NSColor`'s `labelColor` and `linkColor` |
 | `timer` | `___recaulk_objc_activate_timer` | `NSTimer`'s `scheduledTimerWithTimeInterval:repeats:block:` and `timerWithTimeInterval:repeats:block:` |
 | `graphics_port` | `___recaulk_objc_activate_graphics_port` | `NSGraphicsContext`’s `CGContext` |
-| `screen_safe_area` | `___recaulk_objc_activate_screen_safe_area` | `NSScreen`’s `safeAreaInsets` |
 | `graphics_context` | `___recaulk_objc_activate_graphics_context` | `NSGraphicsContext`'s `graphicsContextWithCGContext:flipped:` |
 | `viewcontroller` | `___recaulk_objc_activate_viewcontroller` | `NSViewController`'s seven lifecycle methods |
 | `view_menu` | `___recaulk_objc_activate_view_menu` | `NSView`'s `willOpenMenu:withEvent:` and `didCloseMenu:withEvent:` |
@@ -1331,8 +1327,13 @@ The file is one JSON object, schema 1:
   same header, such as a framework's `Headers` link) and `replacements`, `{old, new}` pairs of literal text.
   Each `old` must occur exactly once in the header; shipyard refuses the recipe otherwise.
 
-`appkit-graphics-port-v1` and `appkit-screen-safe-area-v1` declare the gated
-`CGContext` and `safeAreaInsets` accessors. Select the corresponding groups above.
+`appkit-graphics-port-v1` declares the gated `CGContext` accessor.
+Select the `graphics_port` group above.
+`appkit-screen-safe-area-v1` adds the inline function
+`NSEdgeInsets RecaulkScreenSafeAreaInsets(NSScreen *screen)` to `NSScreen.h`.
+It always returns zero on all four sides, even when the binary runs on a newer
+system. Use `visibleFrame` to account for the menu bar and Dock.
+`iokit-main-port-v1` maps `IOMainPort` to Mavericks’ `IOMasterPort`.
 `appkit-pasteboard-v2` adds the owner protocol to v1’s `NSPasteboardType`.
 `appkit-about-panel-v1` supplies the application icon and version option keys as
 string constants for dictionary lookup.

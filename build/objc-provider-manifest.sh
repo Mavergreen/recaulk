@@ -90,8 +90,6 @@ groups() {
     __recaulk_objc_graphics_context_with_cgcontext __recaulk_objc_activate_graphics_context AppKit \
     GRAPHICS_PORT recaulk.nsgraphicscontext.graphics-port.v1 NSGraphicsContext - \
     CGContext '^{CGContext=}16@0:8' __recaulk_objc_graphics_port __recaulk_objc_activate_graphics_port AppKit \
-    SCREEN_SAFE_AREA recaulk.nsscreen.safe-area.v1 NSScreen - \
-    safeAreaInsets '{?=dddd}16@0:8' __recaulk_objc_screen_safe_area __recaulk_objc_activate_screen_safe_area AppKit \
     TEXT_FIELD_LABEL recaulk.nstextfield.factories.v1 NSTextField + \
     'labelWithString:' '@24@0:8@16' \
     __recaulk_objc_text_field_label __recaulk_objc_activate_text_field_factories AppKit \
@@ -481,16 +479,6 @@ EOF
 @end
 @implementation RecaulkProviderEncoding
 + (NSGraphicsContext *)graphicsContextWithCGContext:(CGContextRef)graphicsPort flipped:(BOOL)initialFlippedState { return nil; }
-@end
-EOF
-    ;;
-    recaulk.nsscreen.safe-area.v1:safeAreaInsets) cat <<'EOF'
-#import <AppKit/AppKit.h>
-@interface RecaulkProviderEncoding : NSObject
-- (NSEdgeInsets)safeAreaInsets;
-@end
-@implementation RecaulkProviderEncoding
-- (NSEdgeInsets)safeAreaInsets { return (NSEdgeInsets){0}; }
 @end
 EOF
     ;;

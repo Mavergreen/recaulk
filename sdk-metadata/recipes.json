@@ -19714,16 +19714,12 @@
       ],
       "replacements": [
         {
-          "old": "@interface NSScreen : NSObject {",
-          "new": "#ifndef __RECAULK_OBJC_GATE_screen_safe_area\n#if !defined(RECAULK_OBJC_PROVIDER_screen_safe_area) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_screen_safe_area __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_screen_safe_area and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_screen_safe_area\")))\n#else\n#define __RECAULK_OBJC_GATE_screen_safe_area\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_screen_safe_area) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_screen_safe_area) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_screen_safe_area\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_screen_safe_area(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_screen_safe_area)(void) __attribute__((used)) = __recaulk_objc_activate_screen_safe_area;\n#endif\n@interface NSScreen : NSObject {"
-        },
-        {
-          "old": "- (NSRect)visibleFrame;",
-          "new": "- (NSRect)visibleFrame;\n@property (readonly) NSEdgeInsets safeAreaInsets __RECAULK_OBJC_GATE_screen_safe_area;"
-        },
-        {
           "old": "#import <AppKit/NSGraphics.h>",
           "new": "#import <AppKit/NSGraphics.h>\n#import <AppKit/NSLayoutConstraint.h>"
+        },
+        {
+          "old": "@end\n\n/* Notifications */",
+          "new": "@end\n\n/* Mavericks displays have no cutout. Use visibleFrame for the menu bar and Dock. */\nstatic inline NSEdgeInsets RecaulkScreenSafeAreaInsets(NSScreen *screen) {\n    (void)screen;\n    return NSEdgeInsetsMake(0, 0, 0, 0);\n}\n\n/* Notifications */"
         }
       ]
     },
@@ -19788,6 +19784,162 @@
         {
           "old": "kern_return_t\nIOMasterPort( mach_port_t\tbootstrapPort,\n\t      mach_port_t *\tmasterPort );",
           "new": "kern_return_t\nIOMasterPort( mach_port_t\tbootstrapPort,\n\t      mach_port_t *\tmasterPort );\n#define IOMainPort IOMasterPort"
+        }
+      ]
+    },
+    {
+      "id": "appkit-graphicscontext-v4",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSGraphicsContext.h",
+      "sha256": "8a7c4c0a1fd5a1e97fa5c6684468fcc64e1f37cbc6d36ac0b0ced74608263b98",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSGraphicsContext.h"
+      ],
+      "replacements": [
+        {
+          "old": "@interface NSGraphicsContext : NSObject {",
+          "new": "#ifndef __RECAULK_OBJC_GATE_graphics_context\n#if !defined(RECAULK_OBJC_PROVIDER_graphics_context) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_graphics_context __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_graphics_context and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_graphics_context\")))\n#else\n#define __RECAULK_OBJC_GATE_graphics_context\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_graphics_context) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_graphics_context) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_graphics_context\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_graphics_context(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_graphics_context)(void) __attribute__((used)) = __recaulk_objc_activate_graphics_context;\n#endif\n#ifndef __RECAULK_OBJC_GATE_graphics_port\n#if !defined(RECAULK_OBJC_PROVIDER_graphics_port) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_graphics_port __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_graphics_port and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_graphics_port\")))\n#else\n#define __RECAULK_OBJC_GATE_graphics_port\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_graphics_port) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_graphics_port) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_graphics_port\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_graphics_port(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_graphics_port)(void) __attribute__((used)) = __recaulk_objc_activate_graphics_port;\n#endif\n@interface NSGraphicsContext : NSObject {"
+        },
+        {
+          "old": "+ (NSGraphicsContext *)graphicsContextWithGraphicsPort:(void *)graphicsPort flipped:(BOOL)initialFlippedState;\n",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* 10.10; librecaulk-objc.a's graphics-context group provides it on 10.9, through graphicsContextWithGraphicsPort:flipped:. */\n+ (NSGraphicsContext *)graphicsContextWithCGContext:(CGContextRef)graphicsPort flipped:(BOOL)initialFlippedState __RECAULK_OBJC_GATE_graphics_context;\n+ (NSGraphicsContext *)graphicsContextWithGraphicsPort:(void *)graphicsPort flipped:(BOOL)initialFlippedState;\n"
+        },
+        {
+          "old": "+ (NSGraphicsContext *)currentContext;",
+          "new": "@property (class, strong) NSGraphicsContext *currentContext;"
+        },
+        {
+          "old": "+ (void)setCurrentContext:(NSGraphicsContext *)context;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSDictionary *)attributes;",
+          "new": "@property (readonly, copy) NSDictionary *attributes;"
+        },
+        {
+          "old": "- (BOOL)isDrawingToScreen;",
+          "new": "@property (readonly, getter=isDrawingToScreen) BOOL drawingToScreen;"
+        },
+        {
+          "old": "- (void *)graphicsPort NS_RETURNS_INNER_POINTER;",
+          "new": "@property (readonly) void *graphicsPort NS_RETURNS_INNER_POINTER;\n@property (readonly) CGContextRef CGContext NS_RETURNS_INNER_POINTER __RECAULK_OBJC_GATE_graphics_port;"
+        },
+        {
+          "old": "- (BOOL)isFlipped;",
+          "new": "@property (readonly, getter=isFlipped) BOOL flipped;"
+        },
+        {
+          "old": "- (void)setShouldAntialias:(BOOL)antialias;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (BOOL)shouldAntialias;",
+          "new": "@property BOOL shouldAntialias;"
+        },
+        {
+          "old": "- (void)setImageInterpolation:(NSImageInterpolation)interpolation;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSImageInterpolation)imageInterpolation;",
+          "new": "@property NSImageInterpolation imageInterpolation;"
+        },
+        {
+          "old": "- (void)setPatternPhase:(NSPoint)phase;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSPoint)patternPhase;",
+          "new": "@property NSPoint patternPhase;"
+        },
+        {
+          "old": "- (void)setCompositingOperation:(NSCompositingOperation)operation;\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (NSCompositingOperation)compositingOperation;",
+          "new": "@property NSCompositingOperation compositingOperation;"
+        },
+        {
+          "old": "- (NSColorRenderingIntent)colorRenderingIntent NS_AVAILABLE_MAC(10_5);",
+          "new": "@property NSColorRenderingIntent colorRenderingIntent NS_AVAILABLE_MAC(10_5);"
+        },
+        {
+          "old": "- (void)setColorRenderingIntent:(NSColorRenderingIntent)renderingIntent NS_AVAILABLE_MAC(10_5);\n",
+          "new": "\n"
+        },
+        {
+          "old": "- (CIContext *)CIContext;",
+          "new": "@property (readonly, strong) CIContext *CIContext;"
+        }
+      ]
+    },
+    {
+      "id": "appkit-screen-v2",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSScreen.h",
+      "sha256": "b35373ca965ea62df9ab3e6af4d0d26e79ea527d2fb13fd700e205f32b6b6a5b",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSScreen.h"
+      ],
+      "replacements": [
+        {
+          "old": "#import <AppKit/NSGraphics.h>",
+          "new": "#import <AppKit/NSGraphics.h>\n#import <AppKit/NSLayoutConstraint.h>"
+        },
+        {
+          "old": "\n@class NSArray, NSColorSpace;\n",
+          "new": "/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n@class NSString;\n#ifndef NS_EXTENSIBLE_STRING_ENUM\n#if __has_attribute(swift_wrapper)\n#define NS_EXTENSIBLE_STRING_ENUM __attribute__((swift_wrapper(struct)))\n#else\n#define NS_EXTENSIBLE_STRING_ENUM\n#endif\n#endif\n#ifndef __RECAULK_TYPEDEF_NSNotificationName\n#define __RECAULK_TYPEDEF_NSNotificationName 1\ntypedef NSString *NSNotificationName NS_EXTENSIBLE_STRING_ENUM;\n#endif\n\n@class NSArray, NSColorSpace;\n"
+        },
+        {
+          "old": "+ (NSArray *)screens;",
+          "new": "@property (class, readonly, copy) NSArray *screens;"
+        },
+        {
+          "old": "+ (NSScreen *)mainScreen;",
+          "new": "@property (class, readonly, strong) NSScreen *mainScreen;"
+        },
+        {
+          "old": "+ (NSScreen *)deepestScreen;",
+          "new": "@property (class, readonly, strong) NSScreen *deepestScreen;"
+        },
+        {
+          "old": "+ (BOOL)screensHaveSeparateSpaces NS_AVAILABLE_MAC(10_9);",
+          "new": "@property (class, readonly) BOOL screensHaveSeparateSpaces NS_AVAILABLE_MAC(10_9);"
+        },
+        {
+          "old": "- (NSWindowDepth)depth;",
+          "new": "@property (readonly) NSWindowDepth depth;"
+        },
+        {
+          "old": "- (NSRect)frame;",
+          "new": "@property (readonly) NSRect frame;"
+        },
+        {
+          "old": "- (NSRect)visibleFrame;",
+          "new": "@property (readonly) NSRect visibleFrame;"
+        },
+        {
+          "old": "- (NSDictionary *)deviceDescription;",
+          "new": "@property (readonly, copy) NSDictionary *deviceDescription;"
+        },
+        {
+          "old": "- (NSColorSpace *)colorSpace NS_AVAILABLE_MAC(10_6);",
+          "new": "@property (readonly, strong) NSColorSpace *colorSpace NS_AVAILABLE_MAC(10_6);"
+        },
+        {
+          "old": "- (const NSWindowDepth *)supportedWindowDepths NS_RETURNS_INNER_POINTER;",
+          "new": "@property (readonly) const NSWindowDepth *supportedWindowDepths NS_RETURNS_INNER_POINTER;"
+        },
+        {
+          "old": "- (CGFloat)backingScaleFactor NS_AVAILABLE_MAC(10_7);",
+          "new": "@property (readonly) CGFloat backingScaleFactor NS_AVAILABLE_MAC(10_7);"
+        },
+        {
+          "old": "@end\n\n/* Notifications */",
+          "new": "@end\n\n/* Mavericks displays have no cutout. Use visibleFrame for the menu bar and Dock. */\nstatic inline NSEdgeInsets RecaulkScreenSafeAreaInsets(NSScreen *screen) {\n    (void)screen;\n    return NSEdgeInsetsMake(0, 0, 0, 0);\n}\n\n/* Notifications */"
+        },
+        {
+          "old": "APPKIT_EXTERN NSString * const NSScreenColorSpaceDidChangeNotification NS_AVAILABLE_MAC(10_6);",
+          "new": "APPKIT_EXTERN NSNotificationName const NSScreenColorSpaceDidChangeNotification NS_AVAILABLE_MAC(10_6);"
         }
       ]
     }

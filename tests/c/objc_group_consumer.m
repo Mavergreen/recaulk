@@ -12,9 +12,6 @@
 + (NSColor *)labelColor;
 + (NSColor *)linkColor;
 @end
-@interface NSScreen (RecaulkGroupConsumer)
-- (NSEdgeInsets)safeAreaInsets;
-@end
 @interface NSGraphicsContext (RecaulkGroupConsumer)
 + (NSGraphicsContext *)graphicsContextWithCGContext:(CGContextRef)graphicsPort flipped:(BOOL)initialFlippedState;
 - (CGContextRef)CGContext;
@@ -141,7 +138,6 @@ int main(int argc, char **argv) {
 		[NSColor labelColor];
 		[NSColor linkColor];
 		[[NSGraphicsContext currentContext] CGContext];
-		[[NSScreen mainScreen] safeAreaInsets];
 		[NSTextField labelWithString:@"Hi"];
 		[NSTextField wrappingLabelWithString:@"Hi"];
 		[NSTextField labelWithAttributedString:nil];

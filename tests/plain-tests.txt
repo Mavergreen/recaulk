@@ -65,7 +65,6 @@ tests/objc-accessibility-providers.sh
 tests/objc-class-providers.sh
 tests/objc-color-hsb.sh
 tests/objc-graphics-port.sh
-tests/objc-screen-safe-area.sh
 tests/objc-factories.sh
 tests/objc-control-line-break.sh
 tests/objc-control-single-line.sh
