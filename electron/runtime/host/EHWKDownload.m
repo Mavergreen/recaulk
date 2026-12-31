@@ -118,10 +118,11 @@ static NSError *failed(NSInteger code, NSString *text) {
     _cancels = [[NSMutableArray alloc] initWithObjects:completion, nil];
     [_native cancel:^(NSData *resumeData) {
         [self end];
-        for (void (^each)(NSData *) in _cancels) {
+        NSArray *cancels = [[_cancels copy] autorelease];
+        [_cancels removeAllObjects];   // they may hold this
+        for (void (^each)(NSData *) in cancels) {
             each([resumeData length] ? resumeData : nil);
         }
-        [_cancels removeAllObjects];   // they may hold this
     }];
     if (_answer) _answer(nil, NO);   // WebKit throws if a handler of its own is never called
 }

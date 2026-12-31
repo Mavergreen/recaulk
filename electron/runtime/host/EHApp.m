@@ -2446,11 +2446,13 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
 // still come, and it may even end.
 - (BOOL)pauseDownload:(NSNumber *)key {
     NSMutableDictionary *info = _downloadInfo[key];
-    if (_pausing[key]) {   // whatever was to resume it after that won't now
-        for (EHReply resumed in _pausing[key]) {
+    NSMutableArray *pending = _pausing[key];
+    if (pending) {   // whatever was to resume it after that won't now
+        NSArray *resumes = [[pending copy] autorelease];
+        [pending removeAllObjects];
+        for (EHReply resumed in resumes) {
             resumed(@{@"resumed": @NO}, nil);
         }
-        [_pausing[key] removeAllObjects];
         return YES;
     }
     id<EHEngineDownload> download = _downloads[key];

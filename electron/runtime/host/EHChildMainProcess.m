@@ -204,10 +204,11 @@ static NSError *failure(NSInteger code, NSString *description) {
         [_delegate mainProcess:self didExitWithStatus:EHExitStatusUnknown];
         return;
     }
-    for (void (^completion)(int) in _stopCompletions) {
+    NSArray *completions = [[_stopCompletions copy] autorelease];
+    [_stopCompletions removeAllObjects];
+    for (void (^completion)(int) in completions) {
         completion(EHExitStatusUnknown);
     }
-    [_stopCompletions removeAllObjects];
 }
 
 @end
