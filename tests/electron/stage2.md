@@ -1345,6 +1345,24 @@ All pages reported `navigator.cookieEnabled` as true. Neither the delay
 nor native insertion restored page readback in these cases. P6 still
 blocks scheme privileges.
 
+Follow-up Option C probes on 10.9.5 (2026-12-31, Aqua WebKit, fresh
+stores with `http://127.0.0.1` control) tested `Set-Cookie: hdr=1;
+Path=/` response headers, `WKWebsiteDataStore.defaultDataStore`,
+`NSHTTPCookieOriginURL`, `setCookiePolicy:Always`,
+`_setCookieAcceptPolicy:Always`, `_setCookieEnabled:YES`, and
+`_registerURLSchemeAsSecure:@"eapp"`. All left `eapp://bundle.test`
+with `hdrJar=0`, `jsJar=0`, and `document.cookie=""` (even with
+`isSecureContext=true` and `navigator.cookieEnabled=true`).
+`WKHTTPCookieStore -getCookiesForURL:` returned `1` for
+`eapp://bundle.test/a.html`, `http://bundle.test/a.html`, and
+`https://bundle.test/a.html` after native insertion, while the page
+still read `""`. `_setShouldRelaxThirdPartyCookieBlocking:` raised
+`NSObjectNotAvailableException` (Safari-only). The `http://127.0.0.1`
+control read `hdr=1; js=1; nat=1`. Thus WebKit's native cookie store
+matches `eapp://`, while no public or inspected private
+configuration selector enables `document.cookie` or `Set-Cookie` on
+`eapp://` in this WebKit build.
+
 ### Run C 52879545770 on 2026-12-30
 
 [The guest job](https://github.com/Mavergreen/recaulk/actions/runs/52879545770/job/163716668899)
