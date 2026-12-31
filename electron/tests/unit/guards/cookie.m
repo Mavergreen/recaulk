@@ -1,6 +1,7 @@
 // platform: 10.9 x86_64
 // spec: outside.m cookieGuard -- exercise the installed methods without touching Foundation storage.
 #import "../outside.m"
+#import "../faults.h"
 
 @interface CounterJar : NSObject
 @property int sets, deletes;
@@ -35,6 +36,7 @@ static void checkScope(void) {
 }
 
 int main(void) {
+    leaveNoCrashReport();
     @autoreleasepool {
         unsetenv("RECAULK_ELECTRON_PROBES");
         gNoted = [NSMutableArray new];
