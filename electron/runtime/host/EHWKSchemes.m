@@ -22,6 +22,7 @@ static NSInteger gLastRequest;           // the host knows a request by its numb
     NSMutableSet *_names;
     NSMutableDictionary *_waiting;       // requestId -> EHWKSchemeTask, that the app is to answer
     NSMutableArray *_open;               // EHWKSchemeTasks that WebKit still waits for
+    BOOL _warnedAboutCookies;
 }
 @synthesize store = _store;
 
@@ -44,6 +45,11 @@ static NSInteger gLastRequest;           // the host knows a request by its numb
     NSString *name = [scheme lowercaseString];
     if ([_names containsObject:name] || [WKWebView handlesURLScheme:name]) return NO;
     [_names addObject:name];
+    if (!_warnedAboutCookies) {
+        _warnedAboutCookies = YES;
+        // AWK-01 in tests/electron/aqua-webkit-needs.md: WebKit keeps document.cookie and Set-Cookie empty on custom schemes.
+        NSLog(@"[host] custom scheme %@: document.cookie and Set-Cookie are partial (AWK-01).", name);
+    }
     return YES;
 }
 - (void)remove:(NSString *)scheme { if (scheme) [_names removeObject:[scheme lowercaseString]]; }

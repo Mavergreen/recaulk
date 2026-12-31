@@ -548,6 +548,13 @@ int EHAcceptCreation(EHAppState *app, const EHJSON *creation, char classId[64], 
     return 1;
 }
 
+int EHSchemePrivilegesMatchWK(const char *item) {
+    // Measured on 10.9.5 (tests/electron/stage2.md, AWK-19). Service worker registration itself is UNVERIFIED;
+    // typeof navigator.serviceWorker was "object" on eapp://bundle without opt-in.
+    static const char *const kWKDefaultPrivileges = "allowServiceWorkers+corsEnabled+secure+standard+supportFetchAPI";
+    return item && EHIsPrivileges(item) && is(item, kWKDefaultPrivileges);
+}
+
 int EHAcceptAppUse(EHAppState *app, const char *name, const EHJSON *item, char *why, size_t size) {
     if (why && size) why[0] = 0;
     if (!app) return EHRefused(why, size, "there is no receipt to compare with");

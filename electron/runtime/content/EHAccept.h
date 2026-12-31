@@ -41,6 +41,10 @@ const EHJSON *EHAcceptNames(const EHAppState *app);
 // Before the call takes effect. NAME is remote_package; scheme_privileges, with ITEM the scheme's whole list as the
 // receipt writes it; session_preloads, with ITEM its type or null; or enable_sandbox, which is always allowed.
 int EHAcceptAppUse(EHAppState *app, const char *name, const EHJSON *item, char *why, size_t size);
+// AWK-19: 1 only when ITEM exactly matches the whole privilege bundle Aqua WebKit grants by default to a
+// setURLSchemeHandler: scheme (no fewer, so no silent extra privilege, and no unmeasured/unsupported privilege).
+// Does not change I1-C0 enforcement.
+int EHSchemePrivilegesMatchWK(const char *item);
 // Before appendSwitch and appendArgument take effect, with the text that String() makes. VALUE is NULL for undefined.
 // What they allow counts as done, and an argument that is a switch counts as that switch.
 int EHAcceptSwitch(EHAppState *app, const char *name, const char *value, char *why, size_t size);

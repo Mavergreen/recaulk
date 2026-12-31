@@ -334,6 +334,7 @@ static void one(const char *op, const EHJSON *request) {
     else if (!strcmp(op, "installed")) chosen(request, 1);
     else if (!strcmp(op, "chosen")) chosen(request, 0);
     else if (!strcmp(op, "fits")) answer(EHContentFits(content, text(request, "id"), text(request, "world")), "");
+    else if (!strcmp(op, "scheme-wk")) answer(EHSchemePrivilegesMatchWK(text(request, "item")), "");
     else if (!strcmp(op, "same-name")) answer(EHNameSame(text(request, "a"), text(request, "b")), "");
     else if (!strcmp(op, "path")) path(request);
     else if (!strcmp(op, "node")) node(request);

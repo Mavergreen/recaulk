@@ -77,6 +77,20 @@ class JSON(unittest.TestCase):
             with open(os.path.join(c.C0, n), "rb") as f:
                 self.agree(f.read())
 
+    def test_scheme_privileges_match_wk(self):
+        self.assertTrue(self.cli("scheme-wk", item="allowServiceWorkers+corsEnabled+secure+standard+supportFetchAPI")["ok"])
+        for refused in (
+            None, "", "none", "built-in", "standard", "secure+standard",
+            "secure+standard+supportFetchAPI",
+            "corsEnabled+secure+standard+supportFetchAPI",
+            "allowServiceWorkers+secure+standard+supportFetchAPI",
+            "allowServiceWorkers+bypassCSP+corsEnabled+secure+standard+supportFetchAPI",
+            "allowServiceWorkers+corsEnabled+secure+standard+stream+supportFetchAPI",
+            "standard+secure+corsEnabled+allowServiceWorkers+supportFetchAPI",
+            "allowServiceWorkers+corsEnabled+secure+secure+standard+supportFetchAPI",
+        ):
+            self.assertFalse(self.cli("scheme-wk", item=refused)["ok"], refused)
+
     def test_canonical_or_refused_as_the_reference_says(self):
         for data in (b"", b" ", b"1", b"-1", b"0", b"-0", b"01", b"1.0", b"1e2", b"+1", b"-", b"1 ", b" 1", b"1,", b"nul", b"null",
                      b"true", b"false", b"True", b"NaN", b"Infinity", b"9007199254740991", b"-9007199254740991",
