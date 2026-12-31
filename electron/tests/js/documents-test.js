@@ -932,6 +932,76 @@ const cases = {
     } finally { process.exit = exit; }
   },
 
+  // spec: Task 8B -- a large queued frame before callSync must still drain in order without stalling or spinning
+  async 'a large frame before callSync drains in order over a real socketpair'() {
+    const script = `
+      const { Channel } = require(process.argv[1]);
+      const ch = new Channel(3);
+      const big = 'x'.repeat(131072);
+      process.stdout.write('READY\\n');
+      const cpu0 = process.cpuUsage();
+      const t0 = Date.now();
+      ch.post('window.send', { seq: 1, data: big });
+      const r = ch.callSync('window.state', { seq: 2, windowId: 1, what: 'isVisible' }, 5000);
+      const wall = Date.now() - t0;
+      const cpu = process.cpuUsage(cpu0);
+      console.log(JSON.stringify({ r, wall, cpuMs: Math.round((cpu.user + cpu.system) / 1000), pending: ch.outQueue.length - ch.outHead }));
+      process.exit(0);
+    `;
+    const child = spawn(process.execPath, ['-e', script, path.join(ROOT, 'js/channel.js')], {
+      stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
+    });
+    const peer = child.stdio[3];
+    peer.on('error', () => {});
+    peer.pause();
+    const received = [];
+    let readyResolve;
+    const ready = new Promise((resolve) => { readyResolve = resolve; });
+    const childDone = new Promise((resolve, reject) => {
+      let out = '', err = '', sawReady = false;
+      child.stdout.on('data', (d) => {
+        out += d;
+        if (!sawReady && out.includes('READY\n')) {
+          sawReady = true;
+          out = out.replace('READY\n', '');
+          readyResolve();
+        }
+      });
+      child.stderr.on('data', (d) => { err += d; });
+      child.on('close', (code) => {
+        readyResolve();
+        if (code !== 0) reject(new Error(`exit ${code}: ${err}`));
+        else resolve(JSON.parse(out.trim()));
+      });
+    });
+    await ready;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    let buf = '';
+    peer.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line) continue;
+        const frame = JSON.parse(line);
+        received.push({ seq: frame.p.seq, len: frame.p.data ? frame.p.data.length : 0 });
+        if (frame.id) peer.write(`${JSON.stringify({ t: 'res', id: frame.id, ok: true, r: true })}\n`);
+      }
+    });
+    peer.resume();
+    try {
+      const res = await childDone;
+      assert.strictEqual(res.r, true);
+      assert.strictEqual(res.pending, 0);
+      assert.ok(res.wall >= 150, `reader did not actually pause before drain: ${res.wall}ms`);
+      assert.ok(res.cpuMs < 80, `high CPU under backpressure: ${res.cpuMs}ms during ${res.wall}ms wall`);
+      assert.deepStrictEqual(received, [{ seq: 1, len: 131072 }, { seq: 2, len: 0 }]);
+    } finally {
+      peer.destroy();
+      child.kill();
+    }
+  },
+
   // spec: electron/runtime/host/EHMainProcess.h stopWithCompletion: -- the host asks for it by closing the channel
   async "the app's process ends with the channel, whatever the app has for process.exit"() {
     let code = null;

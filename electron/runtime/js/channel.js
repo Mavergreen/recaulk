@@ -13,8 +13,16 @@ class Channel extends EventEmitter {
     this.setMaxListeners(0);
     this.fd = fd;
     this.deferred = [];
-    this.socket = new net.Socket({ fd, readable: true, writable: true });
+    this.socket = new net.Socket({ fd, readable: true, writable: false });
     this.socket.setNoDelay(true);
+    this.useDirectWrite = true;
+    this.outQueue = [];
+    this.outHead = 0;
+    this.flushTimer = null;
+    this.writeClosed = false;
+    this.syncDepth = 0;
+    this.sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+    this.disconnectEmitted = false;
     this.unfinished = [];     // the text so far of the line whose end hasn't come
     this.lines = [];          // those that have, and that nobody has read yet
     this.nextId = 1;
@@ -22,8 +30,21 @@ class Channel extends EventEmitter {
     this.answers = new Map();     // id -> its answer, or null so far: of each callSync that waits, which can be one inside another
     this.handlers = new Map();
     this.socket.on('data', (chunk) => this.onData(chunk));
-    this.socket.on('close', () => this.emit('disconnect'));
-    this.socket.on('error', (err) => this.emit('disconnect', err));
+    this.socket.on('close', () => { this.closeWrite(); this.emitDisconnect(); });
+    this.socket.on('error', (err) => { this.closeWrite(); this.emitDisconnect(err); });
+  }
+
+  emitDisconnect(err) {
+    if (this.disconnectEmitted) return;
+    this.disconnectEmitted = true;
+    this.emit('disconnect', err);
+  }
+
+  closeWrite() {
+    this.writeClosed = true;
+    this.outQueue = [];
+    this.outHead = 0;
+    if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null; }
   }
 
   // The text of what was read. A character can be cut in two by the end of a read, whoever does the next one.
@@ -116,8 +137,63 @@ class Channel extends EventEmitter {
     }
     if (encoded && encoded.length >= this.limit)
       throw new Error(`${frame.m || frame.n || 'the answer'}: the message is too long, ${encoded.length} characters`);
-    try { this.socket.write(encoded + '\n'); }
-    catch (err) { /* socket closed during shutdown */ }
+    if (!this.useDirectWrite) {
+      try { this.socket.write(encoded + '\n'); }
+      catch (err) { /* socket closed during shutdown */ }
+      return;
+    }
+    if (this.writeClosed) return;
+    this.outQueue.push({ buf: Buffer.from(encoded + '\n', 'utf8'), offset: 0 });
+    this.flushOut();
+  }
+
+  // Drain pending outgoing frames in strict FIFO order without entering libuv's hidden write queue,
+  // so callSync can keep flushing large writes even while the event loop is blocked waiting for a reply.
+  flushOut() {
+    if (!this.useDirectWrite || this.writeClosed) return 0;
+    let total = 0;
+    while (this.outHead < this.outQueue.length) {
+      const entry = this.outQueue[this.outHead];
+      const remaining = entry.buf.length - entry.offset;
+      let n;
+      try {
+        n = fs.writeSync(this.fd, entry.buf, entry.offset, remaining);
+      } catch (err) {
+        if (err.code === 'EINTR') continue;
+        if (err.code === 'EAGAIN' || err.code === 'EWOULDBLOCK') break;
+        this.closeWrite();
+        setImmediate(() => this.emitDisconnect(err));
+        return total;
+      }
+      if (n <= 0) break;
+      total += n;
+      entry.offset += n;
+      if (entry.offset >= entry.buf.length) {
+        this.outQueue[this.outHead] = null;
+        this.outHead++;
+      }
+    }
+    if (this.outHead >= this.outQueue.length) {
+      this.outQueue = [];
+      this.outHead = 0;
+      if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null; }
+    } else {
+      if (this.outHead > 64 && this.outHead * 2 >= this.outQueue.length) {
+        this.outQueue = this.outQueue.slice(this.outHead);
+        this.outHead = 0;
+      }
+      if (!this.flushTimer) {
+        this.flushTimer = setTimeout(() => { this.flushTimer = null; this.flushOut(); }, 2);
+        if (this.flushTimer.unref) this.flushTimer.unref();
+      }
+    }
+    return total;
+  }
+
+  sleepBriefly(ms) {
+    if (ms <= 0) return;
+    if (!this.sleepBuf) this.sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+    Atomics.wait(this.sleepBuf, 0, 0, Math.min(ms, 2));
   }
 
   // Call into the host and await its reply. waits: the command waits for a person, so the host may not run it while it waits
@@ -164,18 +240,28 @@ class Channel extends EventEmitter {
     const id = this.nextId++;
     this.write({ t: 'cmd', id, m: method, p: payload || {} });
     this.answers.set(id, null);
-    this.socket.pause();
+    this.syncDepth = (this.syncDepth || 0) + 1;
+    if (this.syncDepth === 1) this.socket.pause();
     const chunk = Buffer.alloc(65536);
     const deadline = Date.now() + timeoutMs;
     let answer = null;
+    let firstIter = true;
     try {
       // Whoever reads puts an answer where the one that waits for it looks: a question's handler may ask the host too
       while (!(answer = this.answers.get(id)) && Date.now() < deadline) {
+        if (this.writeClosed) break;
+        const wrote = firstIter ? 0 : this.flushOut();
+        firstIter = false;
         let read = 0;
         try {
           read = fs.readSync(this.fd, chunk, 0, chunk.length, null);
         } catch (err) {
-          if (err.code === 'EAGAIN') continue;      // nothing ready yet
+          if (err.code === 'EINTR') continue;
+          if (err.code === 'EAGAIN' || err.code === 'EWOULDBLOCK') {
+            if (this.writeClosed) break;
+            if (wrote === 0) this.sleepBriefly(deadline - Date.now());
+            continue;
+          }
           if (err.code === 'EOF') break;
           throw err;
         }
@@ -198,7 +284,8 @@ class Channel extends EventEmitter {
       }
     } finally {
       this.answers.delete(id);
-      this.socket.resume();
+      this.syncDepth--;
+      if (this.syncDepth === 0) this.socket.resume();
       this.routeSoon();
     }
     if (!answer) console.error(`[main] sync call ${method} timed out`);

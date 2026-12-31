@@ -22,7 +22,7 @@ function: the language, memory, text, numbers and queues of this process
   objc_setProperty_atomic objc_setProperty_atomic_copy objc_sync_enter objc_sync_exit objc_terminate pthread_main_np round snprintf
   snprintf_l strchr strcmp strcspn strdup strlen strncmp strrchr strstr strtod strtod_l
 function: its own files and sockets; unlink and the files are below a scratch directory
-  close lstat read realpath shutdown socketpair stat unlink write
+  close lstat poll read realpath shutdown socketpair stat unlink write
 function: starts the main process, which each program names itself
   posix_spawn posix_spawn_file_actions_addclose posix_spawn_file_actions_adddup2 posix_spawn_file_actions_destroy
   posix_spawn_file_actions_init

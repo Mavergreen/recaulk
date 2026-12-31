@@ -9,6 +9,7 @@
 #import <objc/runtime.h>
 #import <poll.h>
 #import <signal.h>
+#import <sys/resource.h>
 #import <sys/socket.h>
 #import <sys/stat.h>
 #import "EHEnvironment.h"
@@ -731,6 +732,82 @@ static void spawned_from_another_app(void) {
     CHECK(!EHSwitch("EH_APP_PATH"));
 }
 
+static NSArray *readChunkedLines(int fd, NSUInteger count, NSTimeInterval seconds) {
+    NSMutableData *buf = [NSMutableData data];
+    NSMutableArray *lines = [NSMutableArray array];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    char chunk[65536];
+    while ([lines count] < count) {
+        NSTimeInterval left = [deadline timeIntervalSinceNow];
+        if (left <= 0) break;
+        struct pollfd ready = {fd, POLLIN, 0};
+        int pr = poll(&ready, 1, (int)(left * 1000) + 1);
+        if (pr < 0 && errno == EINTR) continue;
+        if (pr <= 0) break;
+        ssize_t n = read(fd, chunk, sizeof(chunk));
+        if (n == 0) break;
+        if (n < 0) { if (errno == EINTR) continue; break; }
+        [buf appendBytes:chunk length:(NSUInteger)n];
+        for (;;) {
+            const char *bytes = (const char *)[buf bytes];
+            const char *nl = memchr(bytes, '\n', [buf length]);
+            if (!nl) break;
+            NSUInteger len = (NSUInteger)(nl - bytes);
+            NSString *line = [[[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding] autorelease];
+            if (line) [lines addObject:line];
+            [buf replaceBytesInRange:NSMakeRange(0, len + 1) withBytes:NULL length:0];
+            if ([lines count] == count) break;
+        }
+    }
+    return lines;
+}
+
+// spec: Task 8B -- EHChannel handles EAGAIN on non-blocking sockets with poll() instead of busy-spinning
+static void nonblocking_write_backpressure(void) {
+    int ends[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends) != 0) { perror("main_process: socketpair"); exit(2); }
+    int flags = fcntl(ends[0], F_GETFL, 0);
+    CHECK(flags >= 0 && fcntl(ends[0], F_SETFL, flags | O_NONBLOCK) == 0, @"O_NONBLOCK");
+    EHChildMainProcess *process = [[EHChildMainProcess alloc] initWithFileDescriptor:ends[0]];
+    Host *host = [[Host alloc] init];
+    [process setDelegate:host];
+    NSError *error = nil;
+    CHECK([process startWithEntry:nil values:nil error:&error], @"%@", error);
+
+    NSString *big = [@"" stringByPaddingToLength:131072 withString:@"x" startingAtIndex:0];
+    struct rusage ru0, ru1;
+    getrusage(RUSAGE_SELF, &ru0);
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_retain(done);
+    onThread(^{
+        [process emit:@"window.send" payload:@{@"seq": @1, @"data": big}];
+        [process emit:@"window.after" payload:@{@"seq": @2}];
+        dispatch_semaphore_signal(done);
+        dispatch_release(done);
+    });
+
+    // Pause reading long enough for repeated EAGAINs on the 8 KiB AF_UNIX socketpair.
+    usleep(120000);
+    CHECK(dispatch_semaphore_wait(done, DISPATCH_TIME_NOW) != 0, @"writer should wait for reader under backpressure");
+    getrusage(RUSAGE_SELF, &ru1);
+    double cpuMs = ((ru1.ru_utime.tv_sec - ru0.ru_utime.tv_sec) + (ru1.ru_stime.tv_sec - ru0.ru_stime.tv_sec)) * 1000.0
+                 + ((ru1.ru_utime.tv_usec - ru0.ru_utime.tv_usec) + (ru1.ru_stime.tv_usec - ru0.ru_stime.tv_usec)) / 1000.0;
+    CHECK(cpuMs < 60.0, @"busy-spun under EAGAIN: %.1f ms CPU during 120 ms pause", cpuMs);
+
+    NSArray *lines = readChunkedLines(ends[1], 2, 5);
+    long waited = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    CHECK(waited == 0, @"emit hung");
+    dispatch_release(done);
+    NSDictionary *d1 = [lines count] > 0 ? decode(lines[0]) : nil;
+    NSDictionary *d2 = [lines count] > 1 ? decode(lines[1]) : nil;
+    CHECK([d1[@"p"][@"seq"] isEqual:@1] && [d1[@"p"][@"data"] length] == 131072, @"first frame intact");
+    CHECK([d2[@"p"][@"seq"] isEqual:@2], @"second frame ordered");
+    close(ends[1]);
+    [process release];
+    close(ends[0]);
+    [host release];
+}
+
 #define CASE(name) {#name, name}
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(emit_bytes), CASE(message_bytes), CASE(answer_bytes), CASE(sync_message_reply), CASE(undecodable_message), CASE(message_too_long),
@@ -741,6 +818,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(frame_equality), CASE(late_reply), CASE(exception_becomes_error), CASE(result_that_json_cannot_hold),
     CASE(question_that_json_cannot_hold),
     CASE(peer_exit_ends_callsync),
+    CASE(nonblocking_write_backpressure),
     CASE(stop_completes_once), CASE(release_in_completion),
     CASE(spawned_child), CASE(spawned_from_another_app),
 };

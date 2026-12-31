@@ -1,6 +1,7 @@
 #import "EHEnvironment.h"
 #import "EHChannel.h"
 #import <unistd.h>
+#import <poll.h>
 #import <sys/socket.h>
 #import <errno.h>
 
@@ -12,7 +13,7 @@
     NSCondition *_condition;
     NSLock *_writeLock;
     NSInteger _nextCallId;
-    BOOL _running;
+    BOOL _running;                      // accessed via __atomic_load_n / __atomic_store_n
     BOOL _draining;
     NSInteger _waiting;                 // how many callSync:s the main thread is in
     NSString *_command;                 // the command that it runs, or nil
@@ -28,7 +29,7 @@
     _condition = [[NSCondition alloc] init];
     _writeLock = [[NSLock alloc] init];
     _nextCallId = 1;
-    _running = YES;
+    __atomic_store_n(&_running, YES, __ATOMIC_RELEASE);
     return self;
 }
 
@@ -62,11 +63,20 @@
     while (remaining > 0) {
         ssize_t n = write(_fd, bytes + offset, remaining);
         if (n > 0) { offset += (size_t)n; remaining -= (size_t)n; continue; }
-        if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            if (offset == 0 && !__atomic_load_n(&_running, __ATOMIC_ACQUIRE)) break;
+            struct pollfd pfd = { _fd, POLLOUT, 0 };
+            int pr = poll(&pfd, 1, 50);
+            if (pr < 0 && errno == EINTR) continue;
+            if (pr < 0 || (pr > 0 && (pfd.revents & (POLLERR | POLLNVAL)))) break;
+            if (offset == 0 && pr > 0 && (pfd.revents & POLLHUP)) break;
+            continue;
+        }
         break;
     }
     [_writeLock unlock];
-    return YES;
+    return remaining == 0;
 }
 
 - (void)emit:(NSString *)name payload:(NSDictionary *)payload {
@@ -80,17 +90,27 @@
 - (void)readLoop {
     NSAutoreleasePool *outerPool = [[NSAutoreleasePool alloc] init];
     char chunk[65536];
-    while (_running) {
+    while (__atomic_load_n(&_running, __ATOMIC_ACQUIRE)) {
         ssize_t n = read(_fd, chunk, sizeof(chunk));
         if (n == 0) break;
-        if (n < 0) { if (errno == EINTR) continue; break; }
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                struct pollfd pfd = { _fd, POLLIN, 0 };
+                int pr = poll(&pfd, 1, 50);
+                if (pr < 0 && errno == EINTR) continue;
+                if (pr < 0 || (pr > 0 && (pfd.revents & (POLLERR | POLLNVAL)))) break;
+                continue;
+            }
+            break;
+        }
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         NSUInteger known = [_readBuffer length];
         [_readBuffer appendBytes:chunk length:(NSUInteger)n];
         [self consumeFramesFrom:known];
         [pool release];
     }
-    _running = NO;
+    __atomic_store_n(&_running, NO, __ATOMIC_RELEASE);
     [self performSelectorOnMainThread:@selector(notifyDisconnect) withObject:nil waitUntilDone:NO];
     [outerPool release];
 }
@@ -281,7 +301,7 @@
         [_condition lock];
         NSDictionary *reply = [[_replies objectForKey:callId] retain];
         if (reply) [_replies removeObjectForKey:callId];
-        if (!reply && _running) [_condition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+        if (!reply && __atomic_load_n(&_running, __ATOMIC_ACQUIRE)) [_condition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
         [_condition unlock];
         if (reply) {
             // The commands that Node sent before it are queued by now, if they came since the last look
@@ -293,7 +313,7 @@
             [reply release];
             return [value autorelease];
         }
-        if (!_running) return nil;
+        if (!__atomic_load_n(&_running, __ATOMIC_ACQUIRE)) return nil;
         if ([[NSDate date] compare:deadline] == NSOrderedDescending) {
             NSLog(@"[host] sync call %@ timed out", method);
             return nil;
