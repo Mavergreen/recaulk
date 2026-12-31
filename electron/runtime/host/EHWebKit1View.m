@@ -513,8 +513,10 @@ static NSNumber *modified(const struct stat *file) {
 
 - (void)find:(NSString *)text options:(NSDictionary *)options completion:(void (^)(BOOL found))completion {
     [[self retain] autorelease];
-    BOOL found = !_closed && [_webView searchFor:text direction:![options[@"backward"] boolValue]
-                                   caseSensitive:[options[@"matchCase"] boolValue] wrap:YES];
+    id backward = options[@"backward"], matchCase = options[@"matchCase"];
+    BOOL backwards = [backward isKindOfClass:[NSNumber class]] ? [(NSNumber *)backward boolValue] : NO;
+    BOOL sensitive = [matchCase isKindOfClass:[NSNumber class]] ? [(NSNumber *)matchCase boolValue] : NO;
+    BOOL found = !_closed && [_webView searchFor:text direction:!backwards caseSensitive:sensitive wrap:YES];
     [self finish:^(BOOL gone) { completion(found && !gone); }];
 }
 

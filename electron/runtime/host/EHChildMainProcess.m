@@ -188,7 +188,8 @@ static NSError *failure(NSInteger code, NSString *description) {
           reply:(EHReply)reply {
     if ([method isEqualToString:@"window.send"]) {
         // The page gets the window's id with the message, as it always has, but not the document's, which is for the engine.
-        NSInteger viewId = [payload[@"windowId"] integerValue];
+        id rawViewId = payload[@"windowId"];
+        NSInteger viewId = [rawViewId isKindOfClass:[NSNumber class]] ? [(NSNumber *)rawViewId integerValue] : 0;
         NSString *document = payload[@"documentId"];
         NSMutableDictionary *message = [NSMutableDictionary dictionaryWithDictionary:payload];
         [message removeObjectForKey:@"documentId"];

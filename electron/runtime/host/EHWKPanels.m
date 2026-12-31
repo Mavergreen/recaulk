@@ -21,8 +21,9 @@ NSDictionary *EHWKFeatures(WKWindowFeatures *features) {
 
 void EHWKFind(WKWebView *page, NSString *text, NSDictionary *options, void (^completion)(BOOL found)) {
     WKFindConfiguration *how = [[[WKFindConfiguration alloc] init] autorelease];
-    [how setBackwards:[options[@"backward"] boolValue]];
-    [how setCaseSensitive:[options[@"matchCase"] boolValue]];
+    id backward = options[@"backward"], matchCase = options[@"matchCase"];
+    [how setBackwards:[backward isKindOfClass:[NSNumber class]] ? [(NSNumber *)backward boolValue] : NO];
+    [how setCaseSensitive:[matchCase isKindOfClass:[NSNumber class]] ? [(NSNumber *)matchCase boolValue] : NO];
     [how setWraps:YES];
     [page findString:text ?: @"" withConfiguration:how completionHandler:^(WKFindResult *result) { completion([result matchFound]); }];
 }

@@ -107,6 +107,19 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
 #pragma mark - Window
 
+static BOOL EHOptBool(NSDictionary *options, NSString *key, BOOL fallback) {
+    id value = options[key];
+    return [value isKindOfClass:[NSNumber class]] ? [(NSNumber *)value boolValue] : fallback;
+}
+static NSInteger EHOptInteger(NSDictionary *options, NSString *key) {
+    id value = options[key];
+    return [value isKindOfClass:[NSNumber class]] ? [(NSNumber *)value integerValue] : 0;
+}
+static double EHOptDouble(NSDictionary *options, NSString *key) {
+    id value = options[key];
+    return [value isKindOfClass:[NSNumber class]] ? [(NSNumber *)value doubleValue] : 0.0;
+}
+
 @implementation EHWindow {
     BOOL _showWhenReady;
     BOOL _closed;              // the window has closed, whoever closed it
@@ -140,8 +153,8 @@ static BOOL EHReflowsDuringLiveResize(void) {
     _windowId = windowId;
     _mainProcess = mainProcess;
 
-    CGFloat width = [options[@"width"] doubleValue] ?: 800;
-    CGFloat height = [options[@"height"] doubleValue] ?: 600;
+    CGFloat width = EHOptDouble(options, @"width") ?: 800;
+    CGFloat height = EHOptDouble(options, @"height") ?: 600;
 
     // An app asks for a hidden title bar either by naming a style or by asking
     // for no frame at all. Both keep a real titled window here — that is what
@@ -149,7 +162,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
     // page is laid over the whole of it, including the title bar strip.
     NSString *titleBarStyle = [options[@"titleBarStyle"] isKindOfClass:[NSString class]]
         ? options[@"titleBarStyle"] : nil;
-    BOOL wantsFrame = options[@"frame"] ? [options[@"frame"] boolValue] : YES;
+    BOOL wantsFrame = EHOptBool(options, @"frame", YES);
     _hidesTitleBar = !wantsFrame ||
         [titleBarStyle isEqualToString:@"hidden"] ||
         [titleBarStyle isEqualToString:@"hiddenInset"] ||
@@ -169,8 +182,7 @@ static BOOL EHReflowsDuringLiveResize(void) {
 
     // A view lives inside another window's content view instead of owning a
     // window, which is what BrowserView and WebContentsView are.
-    _hostWindowId = options[@"hostedInWindowId"] ?
-        [options[@"hostedInWindowId"] integerValue] : 0;
+    _hostWindowId = EHOptInteger(options, @"hostedInWindowId");
     if (!_hostWindowId) {
         _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
                                               styleMask:style
@@ -297,22 +309,24 @@ static BOOL EHReflowsDuringLiveResize(void) {
 }
 
 - (void)applyOptions:(NSDictionary *)options {
-    if (options[@"title"]) [_window setTitle:options[@"title"]];
-    if (options[@"show"]) _showWhenReady = [options[@"show"] boolValue];
-    else _showWhenReady = YES;
-    if (options[@"alwaysOnTop"] && [options[@"alwaysOnTop"] boolValue])
+    if ([options[@"title"] isKindOfClass:[NSString class]]) [_window setTitle:options[@"title"]];
+    _showWhenReady = EHOptBool(options, @"show", YES);
+    if (EHOptBool(options, @"alwaysOnTop", NO))
         [_window setLevel:NSFloatingWindowLevel];
     // Electron's backgroundColor paints the window behind the page. It shows
     // wherever the page does not: during load, and in the corners of apps that
     // round their own root element expecting a frameless window.
     NSColor *background = [EHWindow colorFromCSS:options[@"backgroundColor"]];
     if (background) [self setDeclaredBackgroundColor:background];
-    NSNumber *minWidth = options[@"minWidth"], *minHeight = options[@"minHeight"];
-    if (minWidth || minHeight)
-        [_window setContentMinSize:NSMakeSize([minWidth doubleValue], [minHeight doubleValue])];
-    if (options[@"fullscreenable"])
-        [self setFullScreenable:[options[@"fullscreenable"] boolValue]];
-    if (options[@"fullscreen"]) _startsFullScreen = [options[@"fullscreen"] boolValue];
+    id minWidth = options[@"minWidth"], minHeight = options[@"minHeight"];
+    double minW = [minWidth isKindOfClass:[NSNumber class]] ? [(NSNumber *)minWidth doubleValue] : 0;
+    double minH = [minHeight isKindOfClass:[NSNumber class]] ? [(NSNumber *)minHeight doubleValue] : 0;
+    if (minW || minH)
+        [_window setContentMinSize:NSMakeSize(minW, minH)];
+    if ([options[@"fullscreenable"] isKindOfClass:[NSNumber class]])
+        [self setFullScreenable:EHOptBool(options, @"fullscreenable", YES)];
+    if ([options[@"fullscreen"] isKindOfClass:[NSNumber class]])
+        _startsFullScreen = EHOptBool(options, @"fullscreen", NO);
 }
 
 // A window enters AppKit's full screen only if it declares that it can. Without
@@ -822,7 +836,7 @@ static NSString *withoutFragment(NSString *url) { return [url componentsSeparate
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     [panel setCanChooseFiles:YES];
     [panel setCanChooseDirectories:NO];
-    [panel setAllowsMultipleSelection:[options[@"multiple"] boolValue]];
+    [panel setAllowsMultipleSelection:EHOptBool(options, @"multiple", NO)];
     if ([panel runModal] != NSFileHandlingPanelOKButton) { decision(nil); return; }
     NSMutableArray *paths = [NSMutableArray array];
     for (NSURL *url in [panel URLs]) [paths addObject:[url path]];
