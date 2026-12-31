@@ -585,7 +585,9 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     // --- window ---
     if ([method isEqualToString:@"window.create"]) {
         if (EHSwitch("EH_DEBUG")) {
-            NSDictionary *o = payload[@"options"] ?: @{};
+            id rawOptions = payload[@"options"];
+            NSDictionary *o = @{};
+            if ([rawOptions isKindOfClass:[NSDictionary class]]) o = rawOptions;
             NSLog(@"[host] window %@ options: frame=%@ titleBarStyle=%@ transparent=%@ "
                    "size=%@x%@ alwaysOnTop=%@", payload[@"windowId"],
                   o[@"frame"] ?: @"(unset)", o[@"titleBarStyle"] ?: @"(unset)",
@@ -1202,13 +1204,27 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     // --- share menu ---
     if ([method isEqualToString:@"share.showPicker"]) {
         NSMutableArray *items = [NSMutableArray array];
-        for (NSString *text in payload[@"texts"] ?: @[]) { [items addObject:text]; }
-        for (NSString *url in payload[@"urls"] ?: @[]) {
-            NSURL *parsed = [NSURL URLWithString:url];
-            if (parsed) [items addObject:parsed];
+        id rawTexts = payload[@"texts"];
+        if ([rawTexts isKindOfClass:[NSArray class]]) {
+            NSArray *texts = rawTexts;
+            for (NSString *text in texts) {
+                [items addObject:text];
+            }
         }
-        for (NSString *file in payload[@"filePaths"] ?: @[]) {
-            [items addObject:[NSURL fileURLWithPath:file]];
+        id rawURLs = payload[@"urls"];
+        if ([rawURLs isKindOfClass:[NSArray class]]) {
+            NSArray *urls = rawURLs;
+            for (NSString *url in urls) {
+                NSURL *parsed = [NSURL URLWithString:url];
+                if (parsed) [items addObject:parsed];
+            }
+        }
+        id rawFilePaths = payload[@"filePaths"];
+        if ([rawFilePaths isKindOfClass:[NSArray class]]) {
+            NSArray *filePaths = rawFilePaths;
+            for (NSString *file in filePaths) {
+                [items addObject:[NSURL fileURLWithPath:file]];
+            }
         }
         if (![items count]) return [NSNull null];
 
@@ -1664,8 +1680,14 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         }
         NSArray *actions = payload[@"actions"];
         if ([actions isKindOfClass:[NSArray class]] && [actions count] > 0) {
+            id rawFirst = actions[0];
+            NSString *title = nil;
+            if ([rawFirst isKindOfClass:[NSDictionary class]]) {
+                NSDictionary *first = rawFirst;
+                title = first[@"text"];
+            }
             [note setHasActionButton:YES];
-            [note setActionButtonTitle:actions[0][@"text"] ?: @"Show"];
+            [note setActionButtonTitle:title ?: @"Show"];
         }
         NSUserNotificationCenter *center = [NSUserNotificationCenter defaultUserNotificationCenter];
         [center setDelegate:self];
@@ -2216,10 +2238,18 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
     // Filters name their extensions per group; the panel takes one flat list,
     // and a "*" group means the app accepts anything.
     NSMutableArray *extensions = [NSMutableArray array];
-    for (NSDictionary *filter in payload[@"filters"] ?: @[]) {
-        for (NSString *extension in filter[@"extensions"] ?: @[]) {
-            if ([extension isEqualToString:@"*"]) return;
-            if (![extensions containsObject:extension]) [extensions addObject:extension];
+    id rawFilters = payload[@"filters"];
+    if ([rawFilters isKindOfClass:[NSArray class]]) {
+        NSArray *filters = rawFilters;
+        for (NSDictionary *filter in filters) {
+            if (![filter isKindOfClass:[NSDictionary class]]) continue;
+            id rawExtensions = filter[@"extensions"];
+            if (![rawExtensions isKindOfClass:[NSArray class]]) continue;
+            NSArray *filterExtensions = rawExtensions;
+            for (NSString *extension in filterExtensions) {
+                if ([extension isEqualToString:@"*"]) return;
+                if (![extensions containsObject:extension]) [extensions addObject:extension];
+            }
         }
     }
     if ([extensions count]) [panel setAllowedFileTypes:extensions];
