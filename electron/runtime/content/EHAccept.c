@@ -549,9 +549,9 @@ int EHAcceptCreation(EHAppState *app, const EHJSON *creation, char classId[64], 
 }
 
 int EHSchemePrivilegesMatchWK(const char *item) {
-    // Measured on 10.9.5 (tests/electron/stage2.md, AWK-19). Service worker registration itself is UNVERIFIED;
-    // typeof navigator.serviceWorker was "object" on eapp://bundle without opt-in.
-    static const char *const kWKDefaultPrivileges = "allowServiceWorkers+corsEnabled+secure+standard+supportFetchAPI";
+    // Measured on 10.9.5 (tests/electron/stage2.md, AWK-19 and AWK-20): serviceWorker.register() rejects eapp://
+    // with TypeError, while corsEnabled, secure, standard, and supportFetchAPI all work without opt-in.
+    static const char *const kWKDefaultPrivileges = "corsEnabled+secure+standard+supportFetchAPI";
     return item && EHIsPrivileges(item) && is(item, kWKDefaultPrivileges);
 }
 

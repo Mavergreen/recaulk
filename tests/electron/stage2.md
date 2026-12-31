@@ -1481,8 +1481,11 @@ upgrade handler returned `err` (UNVERIFIED against a full WebSocket
 server; Run B `52170335420` already measured P6 loopback WebSocket).
 
 Because Aqua WebKit grants `secure`, `fetch`, `pushState`, storage,
-`crypto.subtle`, `serviceWorker`, and CORS even without
-`_registerURLSchemeAsSecure:` (AWK-19), Task 17 may only admit whole
-privilege items that already include those capabilities, never `none`
-or `standard` alone. `document.cookie` / `Set-Cookie` remains `partial`
-(AWK-01).
+`crypto.subtle`, and CORS even without `_registerURLSchemeAsSecure:`
+(AWK-19), Task 17 may only admit whole privilege items that already
+include those capabilities, never `none` or `standard` alone. A
+follow-up 10.9.5 probe tested `navigator.serviceWorker.register('/sw.js')`:
+`eapp://bundle` rejected with `TypeError: serviceWorker.register() must
+be called with a script URL whose protocol is either HTTP or HTTPS`
+(AWK-20), while the `http://127.0.0.1` control registered cleanly.
+`document.cookie` / `Set-Cookie` remains `partial` (AWK-01).

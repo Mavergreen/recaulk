@@ -78,16 +78,16 @@ class JSON(unittest.TestCase):
                 self.agree(f.read())
 
     def test_scheme_privileges_match_wk(self):
-        self.assertTrue(self.cli("scheme-wk", item="allowServiceWorkers+corsEnabled+secure+standard+supportFetchAPI")["ok"])
+        self.assertTrue(self.cli("scheme-wk", item="corsEnabled+secure+standard+supportFetchAPI")["ok"])
         for refused in (
             None, "", "none", "built-in", "standard", "secure+standard",
             "secure+standard+supportFetchAPI",
-            "corsEnabled+secure+standard+supportFetchAPI",
+            "allowServiceWorkers+corsEnabled+secure+standard+supportFetchAPI",
             "allowServiceWorkers+secure+standard+supportFetchAPI",
-            "allowServiceWorkers+bypassCSP+corsEnabled+secure+standard+supportFetchAPI",
-            "allowServiceWorkers+corsEnabled+secure+standard+stream+supportFetchAPI",
-            "standard+secure+corsEnabled+allowServiceWorkers+supportFetchAPI",
-            "allowServiceWorkers+corsEnabled+secure+secure+standard+supportFetchAPI",
+            "bypassCSP+corsEnabled+secure+standard+supportFetchAPI",
+            "corsEnabled+secure+standard+stream+supportFetchAPI",
+            "standard+secure+corsEnabled+supportFetchAPI",
+            "corsEnabled+secure+secure+standard+supportFetchAPI",
         ):
             self.assertFalse(self.cli("scheme-wk", item=refused)["ok"], refused)
 
