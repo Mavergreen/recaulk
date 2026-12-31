@@ -8,9 +8,11 @@ import json
 import os
 import plistlib
 import shutil
+from shutil import rmtree
 import subprocess
 import sys
 import tempfile
+import time
 from xml.parsers.expat import ExpatError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -20,6 +22,21 @@ try:
     STRING = basestring
 except NameError:
     STRING = str
+
+
+def remove_home(home):
+    # Retry a changing tree without repeating the launch. See tests/electron/stage2.md.
+    delays = (.05, .1, .2)
+    for attempt in range(len(delays) + 1):
+        try:
+            rmtree(home)
+            return
+        except OSError as error:
+            if error.errno == errno.ENOENT and error.filename == home:
+                return
+            if error.errno not in (errno.ENOTEMPTY, errno.ENOENT) or attempt == len(delays):
+                raise
+            time.sleep(delays[attempt])
 
 
 def reviewed():

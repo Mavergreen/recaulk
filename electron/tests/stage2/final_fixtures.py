@@ -1,10 +1,9 @@
 # platform: Python 2.7 in the disposable guest, Python 3 on the runner
 # spec: run_fixtures.py launches. Only the verifier reads the genuine answers.
 from __future__ import print_function
-import errno
 import os
 import re
-from shutil import copytree, rmtree
+from shutil import copytree
 import socket
 import subprocess
 import sys
@@ -49,21 +48,6 @@ def free_port():
         return sock.getsockname()[1]
     finally:
         sock.close()
-
-
-def remove_home(home):
-    # Retry a changing tree without repeating the launch. See tests/electron/stage2.md.
-    delays = (.05, .1, .2)
-    for attempt in range(len(delays) + 1):
-        try:
-            rmtree(home)
-            return
-        except OSError as error:
-            if error.errno == errno.ENOENT and error.filename == home:
-                return
-            if error.errno not in (errno.ENOTEMPTY, errno.ENOENT) or attempt == len(delays):
-                raise
-            time.sleep(delays[attempt])
 
 
 def one(start, version, cell, slug, launches, end, clock):
@@ -118,7 +102,7 @@ def one(start, version, cell, slug, launches, end, clock):
         return result
     finally:
         try:
-            remove_home(home)
+            loader.remove_home(home)
         except EnvironmentError as error:
             if complete:
                 raise

@@ -1,5 +1,6 @@
 # platform: Python 2.7 and 3, synthetic reports only
 # spec: final_stores.py -- evidence of simultaneous access, relaunch, case aliases and selective clearing
+import errno
 import json
 import shutil
 import tempfile
@@ -35,6 +36,53 @@ def converted():
 
 
 class Converted(unittest.TestCase):
+    def test_changing_library_retries_cleanup_without_relaunch(self):
+        self.measure_cleanup(False)
+
+    def test_cleanup_cannot_mask_a_launch_error(self):
+        self.assertRaises(ValueError, self.measure_cleanup, True)
+
+    def measure_cleanup(self, fail):
+        import final_loader as loader
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        os.makedirs(os.path.join(root, 'loader', 'named.app'))
+        removed, launches = [], []
+        original = loader.rmtree
+
+        def race(home):
+            removed.append(home)
+            if fail:
+                raise OSError(errno.EACCES, 'cannot clean up', home)
+            if len(removed) == 1:
+                raise OSError(errno.ENOTEMPTY, 'late writer', os.path.join(home, 'Library'))
+            original(home)
+
+        def launch(folder, start):
+            launches.append(folder)
+            if fail:
+                raise ValueError('bad launch')
+            return sample()
+
+        saved = loader.HERE, loader.check_location, loader.install_runtime, loader.lines
+        try:
+            loader.HERE = root
+            loader.check_location = lambda: None
+            loader.install_runtime = lambda home, name: None
+            loader.lines = lambda path: []
+            loader.rmtree = race
+            report = stores.measure(1234, launch)
+        finally:
+            loader.rmtree = original
+            loader.HERE, loader.check_location, loader.install_runtime, loader.lines = saved
+            for home in set(removed):
+                if os.path.isdir(home):
+                    original(home)
+        self.assertEqual(len(launches), 1)
+        self.assertEqual(removed, [os.path.dirname(launches[0])] * 2)
+        self.assertEqual(report['data'], sample())
+        self.assertEqual(stores.converted(report), 'INCOMPLETE')
+
     def test_engine_alone_cannot_establish_converted_stores(self):
         self.assertEqual(stores.converted(sample()), 'INCOMPLETE')
         self.assertEqual(stores.converted(converted()), 'PASS')

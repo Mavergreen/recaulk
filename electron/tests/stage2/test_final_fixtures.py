@@ -46,7 +46,7 @@ class Fixtures(unittest.TestCase):
             self.assertRaises(ValueError, driver.check_pin, slug, calls)
 
     def simulate_cleanup(self, errors):
-        remove = driver.rmtree
+        remove = driver.loader.rmtree
         self.attempts = []
         def race(home):
             self.attempts.append(home)
@@ -56,11 +56,11 @@ class Fixtures(unittest.TestCase):
                     remove(home)
                 raise OSError(code, os.strerror(code), os.path.join(home, child) if child else home)
             remove(home)
-        driver.rmtree = race
+        driver.loader.rmtree = race
         try:
             return self.run_one()
         finally:
-            driver.rmtree = remove
+            driver.loader.rmtree = remove
             if self.calls and os.path.exists(self.calls[0][0]):
                 self.addCleanup(remove, self.calls[0][0])
 
