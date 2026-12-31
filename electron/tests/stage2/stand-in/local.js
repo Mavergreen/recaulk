@@ -30,10 +30,11 @@ net.Server.prototype.listen = function (port, host, ready) {
 };
 
 exports.socketPath = (url) => {
-  // first-message navigates from 127.0.0.1 to localhost on the same server.
+  // The first-message and mixed-content fixtures use different names for the same IPv4 server.
   // Resolve only the transport. The page must still see the other origin.
   const { host, hostname, port } = new URL(url);
-  const file = sockets.get(hostname === 'localhost' ? '127.0.0.1:' + port : host);
+  const loopback = hostname === 'localhost' || hostname === 'localhost.';
+  const file = sockets.get(loopback ? '127.0.0.1:' + port : host);
   if (!file) throw new Error('unknown fixture origin ' + url);
   return file;
 };

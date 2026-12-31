@@ -72,7 +72,7 @@
      "json": "rejects TypeError: Failed to fetch",
      "missing": "rejects TypeError: Failed to fetch",
      "no-cors": "rejects TypeError: Failed to fetch",
-     "origin": "http://127.0.0.1:50443",
+     "origin": "http://127.0.0.1:50440",
      "same-origin": "rejects TypeError: Failed to fetch",
      "secure": true,
      "with a query": "rejects TypeError: Failed to fetch"

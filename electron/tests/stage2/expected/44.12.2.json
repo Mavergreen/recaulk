@@ -196,28 +196,28 @@
     "claims": {
      "after a relaunch": {
       "got": {
-       "cookie": "d54c1d07273c4aad8acd7efd11eeb548",
-       "indexedDB": "d54c1d07273c4aad8acd7efd11eeb548",
-       "localStorage": "d54c1d07273c4aad8acd7efd11eeb548"
+       "cookie": "4a7ad4507ad04ccf8c0d8eae41195b9f",
+       "indexedDB": "4a7ad4507ad04ccf8c0d8eae41195b9f",
+       "localStorage": "4a7ad4507ad04ccf8c0d8eae41195b9f"
       },
       "want": {
-       "cookie": "d54c1d07273c4aad8acd7efd11eeb548",
-       "indexedDB": "d54c1d07273c4aad8acd7efd11eeb548",
-       "localStorage": "d54c1d07273c4aad8acd7efd11eeb548"
+       "cookie": "4a7ad4507ad04ccf8c0d8eae41195b9f",
+       "indexedDB": "4a7ad4507ad04ccf8c0d8eae41195b9f",
+       "localStorage": "4a7ad4507ad04ccf8c0d8eae41195b9f"
       }
      }
     },
     "controls": {
      "it is written": {
       "got": {
-       "cookie": "d54c1d07273c4aad8acd7efd11eeb548",
-       "indexedDB": "d54c1d07273c4aad8acd7efd11eeb548",
-       "localStorage": "d54c1d07273c4aad8acd7efd11eeb548"
+       "cookie": "4a7ad4507ad04ccf8c0d8eae41195b9f",
+       "indexedDB": "4a7ad4507ad04ccf8c0d8eae41195b9f",
+       "localStorage": "4a7ad4507ad04ccf8c0d8eae41195b9f"
       },
       "want": {
-       "cookie": "d54c1d07273c4aad8acd7efd11eeb548",
-       "indexedDB": "d54c1d07273c4aad8acd7efd11eeb548",
-       "localStorage": "d54c1d07273c4aad8acd7efd11eeb548"
+       "cookie": "4a7ad4507ad04ccf8c0d8eae41195b9f",
+       "indexedDB": "4a7ad4507ad04ccf8c0d8eae41195b9f",
+       "localStorage": "4a7ad4507ad04ccf8c0d8eae41195b9f"
       }
      },
      "nothing of this run is there yet": {
@@ -256,6 +256,10 @@
      "the same script in an insecure page": {
       "got": "boolean",
       "want": "boolean"
+     },
+     "the target is insecure": {
+      "got": true,
+      "want": true
      }
     },
     "notes": {
@@ -608,8 +612,8 @@
       }
      },
      "its opener": {
-      "got": "http://127.0.0.1:49889/page.html",
-      "want": "http://127.0.0.1:49889/page.html"
+      "got": "http://127.0.0.1:49888/page.html",
+      "want": "http://127.0.0.1:49888/page.html"
      },
      "sendSync on its preload's first line": {
       "got": "first answer",
@@ -848,6 +852,10 @@
      "the same script in an insecure page": {
       "got": "boolean",
       "want": "boolean"
+     },
+     "the target is insecure": {
+      "got": true,
+      "want": true
      }
     },
     "notes": {
@@ -1126,8 +1134,8 @@
       "want": "undefined"
      },
      "its opener": {
-      "got": "http://127.0.0.1:49966/page.html",
-      "want": "http://127.0.0.1:49966/page.html"
+      "got": "http://127.0.0.1:49965/page.html",
+      "want": "http://127.0.0.1:49965/page.html"
      },
      "its script ran": {
       "got": "object",
@@ -1373,28 +1381,28 @@
     "claims": {
      "after a relaunch": {
       "got": {
-       "cookie": "5f3acce9c83b465aa3bf9943d8599752",
-       "indexedDB": "5f3acce9c83b465aa3bf9943d8599752",
-       "localStorage": "5f3acce9c83b465aa3bf9943d8599752"
+       "cookie": "3a00018f165e45d6b03473c0014bf644",
+       "indexedDB": "3a00018f165e45d6b03473c0014bf644",
+       "localStorage": "3a00018f165e45d6b03473c0014bf644"
       },
       "want": {
-       "cookie": "5f3acce9c83b465aa3bf9943d8599752",
-       "indexedDB": "5f3acce9c83b465aa3bf9943d8599752",
-       "localStorage": "5f3acce9c83b465aa3bf9943d8599752"
+       "cookie": "3a00018f165e45d6b03473c0014bf644",
+       "indexedDB": "3a00018f165e45d6b03473c0014bf644",
+       "localStorage": "3a00018f165e45d6b03473c0014bf644"
       }
      }
     },
     "controls": {
      "it is written": {
       "got": {
-       "cookie": "5f3acce9c83b465aa3bf9943d8599752",
-       "indexedDB": "5f3acce9c83b465aa3bf9943d8599752",
-       "localStorage": "5f3acce9c83b465aa3bf9943d8599752"
+       "cookie": "3a00018f165e45d6b03473c0014bf644",
+       "indexedDB": "3a00018f165e45d6b03473c0014bf644",
+       "localStorage": "3a00018f165e45d6b03473c0014bf644"
       },
       "want": {
-       "cookie": "5f3acce9c83b465aa3bf9943d8599752",
-       "indexedDB": "5f3acce9c83b465aa3bf9943d8599752",
-       "localStorage": "5f3acce9c83b465aa3bf9943d8599752"
+       "cookie": "3a00018f165e45d6b03473c0014bf644",
+       "indexedDB": "3a00018f165e45d6b03473c0014bf644",
+       "localStorage": "3a00018f165e45d6b03473c0014bf644"
       }
      },
      "nothing of this run is there yet": {
@@ -1433,6 +1441,10 @@
      "the same script in an insecure page": {
       "got": "boolean",
       "want": "boolean"
+     },
+     "the target is insecure": {
+      "got": true,
+      "want": true
      }
     },
     "notes": {
@@ -2326,105 +2338,105 @@
    },
    "notes": {
     "about:blank": {
-     "elapsed": 1537,
+     "elapsed": 1551,
      "events": [
       [
        "did-start-loading",
-       34
+       45
       ],
       [
        "did-navigate",
-       34
+       46
       ],
       [
        "dom-ready",
-       34
+       46
       ],
       [
        "did-finish-load",
-       34
+       46
       ],
       [
        "did-stop-loading",
-       34
+       46
       ]
      ],
      "loading": false
     },
     "empty": {
-     "elapsed": 1526,
+     "elapsed": 1562,
      "events": [
       [
        "did-start-loading",
-       20
+       55
       ],
       [
        "did-navigate",
-       20
+       56
       ],
       [
        "dom-ready",
-       20
+       56
       ],
       [
        "did-finish-load",
-       20
+       56
       ],
       [
        "did-stop-loading",
-       20
+       56
       ]
      ],
      "loading": false
     },
     "omitted": {
-     "elapsed": 1535,
+     "elapsed": 1549,
      "events": [
       [
        "did-start-loading",
-       28
+       45
       ],
       [
        "did-navigate",
-       28
+       45
       ],
       [
        "dom-ready",
-       28
+       46
       ],
       [
        "did-finish-load",
-       28
+       46
       ],
       [
        "did-stop-loading",
-       28
+       46
       ]
      ],
      "loading": false
     },
     "page": {
-     "elapsed": 1536,
+     "elapsed": 1571,
      "events": [
       [
        "did-start-loading",
-       34
+       63
       ],
       [
        "did-navigate",
-       39
+       79
       ],
       [
        "dom-ready",
-       41
+       87
       ],
       [
        "did-finish-load",
-       41
+       87
       ],
       [
        "did-stop-loading",
-       41
+       87
       ]
      ],
      "loading": false
@@ -4411,6 +4423,14 @@
        false
       ],
       [
+       "no \"done\" after 3500 ms"
+      ],
+      [
+       "updated",
+       "progressing",
+       false
+      ],
+      [
        "done",
        "completed",
        "completed"
@@ -4764,11 +4784,11 @@
     "an unhandled rejection": {
      "ended": 9,
      "errors": [
-      "(node:11002) UnhandledPromiseRejectionWarning: Error: nobody handles this",
+      "(node:13489) UnhandledPromiseRejectionWarning: Error: nobody handles this",
       "    at an unhandled rejection (OWN/app/ended/main.js:69:52)",
       "    at OWN/app/ended/main.js:172:10",
       "(Use `Electron --trace-warnings ...` to show where the warning was created)",
-      "(node:11002) UnhandledPromiseRejectionWarning: Unhandled promise rejection. This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). To terminate the node process on unhandled promise rejection, use the CLI flag `--unhandled-rejections=strict` (see https://nodejs.org/api/cli.html#cli_unhandled_rejections_mode). (rejection id: 1)"
+      "(node:13489) UnhandledPromiseRejectionWarning: Unhandled promise rejection. This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). To terminate the node process on unhandled promise rejection, use the CLI flag `--unhandled-rejections=strict` (see https://nodejs.org/api/cli.html#cli_unhandled_rejections_mode). (rejection id: 1)"
      ],
      "said": [
       "ready",
@@ -4959,7 +4979,7 @@
        ],
        [
         "last-modified",
-        "Sun, 27 Dec 2026 19:54:49 GMT"
+        "Thu, 31 Dec 2026 00:13:33 GMT"
        ]
       ],
       "ok": true,
@@ -4977,7 +4997,7 @@
        ],
        [
         "last-modified",
-        "Sun, 27 Dec 2026 19:54:49 GMT"
+        "Thu, 31 Dec 2026 00:13:33 GMT"
        ]
       ],
       "ok": true,
@@ -4999,7 +5019,7 @@
        ],
        [
         "last-modified",
-        "Sun, 27 Dec 2026 19:54:49 GMT"
+        "Thu, 31 Dec 2026 00:13:33 GMT"
        ]
       ],
       "ok": true,
@@ -5017,7 +5037,7 @@
        ],
        [
         "last-modified",
-        "Sun, 27 Dec 2026 19:54:49 GMT"
+        "Thu, 31 Dec 2026 00:13:33 GMT"
        ]
       ],
       "ok": true,
@@ -5035,7 +5055,7 @@
        ],
        [
         "last-modified",
-        "Sun, 27 Dec 2026 19:54:49 GMT"
+        "Thu, 31 Dec 2026 00:13:33 GMT"
        ]
       ],
       "ok": true,
@@ -5053,7 +5073,7 @@
        ],
        [
         "last-modified",
-        "Sun, 27 Dec 2026 19:54:49 GMT"
+        "Thu, 31 Dec 2026 00:13:33 GMT"
        ]
       ],
       "ok": true,
@@ -5071,7 +5091,7 @@
        ],
        [
         "last-modified",
-        "Sun, 27 Dec 2026 19:54:49 GMT"
+        "Thu, 31 Dec 2026 00:13:33 GMT"
        ]
       ],
       "ok": true,
@@ -5089,7 +5109,7 @@
        ],
        [
         "last-modified",
-        "Sun, 27 Dec 2026 19:54:49 GMT"
+        "Thu, 31 Dec 2026 00:13:33 GMT"
        ]
       ],
       "ok": true,
@@ -5107,7 +5127,7 @@
        ],
        [
         "last-modified",
-        "Sun, 27 Dec 2026 19:54:49 GMT"
+        "Thu, 31 Dec 2026 00:13:33 GMT"
        ]
       ],
       "ok": true,
@@ -5126,7 +5146,7 @@
        ],
        [
         "last-modified",
-        "Sun, 27 Dec 2026 19:54:49 GMT"
+        "Thu, 31 Dec 2026 00:13:33 GMT"
        ]
       ],
       "ok": true,
@@ -5145,7 +5165,7 @@
        ],
        [
         "last-modified",
-        "Sun, 27 Dec 2026 19:54:49 GMT"
+        "Thu, 31 Dec 2026 00:13:33 GMT"
        ]
       ],
       "ok": true,
@@ -5164,7 +5184,7 @@
        ],
        [
         "last-modified",
-        "Sun, 27 Dec 2026 19:54:49 GMT"
+        "Thu, 31 Dec 2026 00:13:33 GMT"
        ]
       ],
       "ok": true,
@@ -6482,7 +6502,7 @@
        "SITE/missing",
        false,
        true,
-       27
+       28
       ],
       [
        "did-navigate",
@@ -10087,13 +10107,13 @@
      "--enable-zero-copy",
      "--enable-gpu-memory-buffer-compositor-resources",
      "--renderer-client-id=4",
-     "--launch-time-ticks=356933278",
+     "--launch-time-ticks=454016399",
      "--shared-files",
-     "--field-trial-handle=1718379636,r,14685471990514596488,8423907887728909180,262144",
+     "--field-trial-handle=1718379636,r,7289918113943020363,1795188940737160337,262144",
      "--enable-features=PdfUseShowSaveFilePicker,ScreenCaptureKitPickerScreen,ScreenCaptureKitStreamPickerSonoma",
      "--disable-features=DropInputEventsWhilePaintHolding,LocalNetworkAccessChecks,ScreenAIOCREnabled,SpareRendererForSitePerProcess,TimeoutHangingVideoCaptureStarts,TraceSiteInstanceGetProcessCreation",
      "--variations-seed-version",
-     "--pseudonymization-salt-handle=1935764596,r,517691186556409764,9513360877155324374,4",
+     "--pseudonymization-salt-handle=1935764596,r,9279527005303689000,1504211358779508445,4",
      "--trace-process-track-uuid=3190708990060038890",
      "--seatbelt-client=53"
     ],
@@ -10122,16 +10142,16 @@
       "fixture=process",
       "step=1",
       "port=50087",
-      "token=37cb589640db4cac9eaf9711352c7039",
+      "token=2edac738a78b45a6a1fe1e8a9d4d897b",
       "data=OWN/data",
       "scratch=OWN/scratch"
      ],
      "execPath": "ELECTRON/Electron.app/Contents/MacOS/Electron",
      "getSystemVersion": "26.7.3",
-     "pid": 7334
+     "pid": 8799
     },
     "names of webFrame that can be listed": [],
-    "pid": 7339,
+    "pid": 8805,
     "sandboxed": true,
     "the main frame's": {
      "firstChild": "object",
@@ -11661,6 +11681,10 @@
      "the same script in an insecure page": {
       "got": "boolean",
       "want": "boolean"
+     },
+     "the target is insecure": {
+      "got": true,
+      "want": true
      }
     },
     "notes": {
@@ -12138,6 +12162,10 @@
      "the same script in an insecure page": {
       "got": "boolean",
       "want": "boolean"
+     },
+     "the target is insecure": {
+      "got": true,
+      "want": true
      }
     },
     "notes": {
@@ -12533,6 +12561,10 @@
      "the same script in an insecure page": {
       "got": "boolean",
       "want": "boolean"
+     },
+     "the target is insecure": {
+      "got": true,
+      "want": true
      }
     },
     "notes": {

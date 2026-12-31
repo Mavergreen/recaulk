@@ -81,3 +81,28 @@ These are asked by comparison in `defaults-seen`: left out, written out as the t
 `autoplayPolicy`, `backgroundThrottling`, `enableDeprecatedPaste`, `enablePreferredSizeMode`, `enableWebSQL`, `experimentalFeatures`, `images`, `javascript`, `minimumFontSize`, `offscreen`, `plugins`, `textAreasAreResizable`, `webgl`.
 
 In runs 51949593053 and 52016099374 that was `backgroundThrottling` and `plugins` at both releases, `enableWebSQL` and `webgl` at 28.3.3, and `enableDeprecatedPaste` at 44.12.2.
+
+## Measured HTTP targets
+
+[Run 52860262319, attempt 2](https://github.com/Mavergreen/recaulk/actions/runs/52860262319/attempts/2)
+recorded the fixtures at `cf31d5e` with `run_fixtures.py --record`.
+In each of the three classes on both versions, the HTTP interface URL
+matched the destination and reported an insecure context. Plain HTTP
+executed the script and read the response. The protected HTTPS page
+did neither. Disabling protection restored both requests. All six
+visible permission controls reached the handler and reported error 1.
+
+Run C uses dotted localhost for its own HTTP target. Both runners must
+prove their target is insecure. The guest still has to pass its own
+checks. These records describe genuine Electron only.
+
+In this sample, `questions.blank-popup.notes` gave the following
+`did-finish-load` times in milliseconds.
+
+| Electron | URL omitted | Empty string | `about:blank` | HTTP control |
+|---|---:|---:|---:|---:|
+| 28.3.3 | 39 | 37 | 34 | 51 |
+| 44.12.2 | 46 | 56 | 46 | 87 |
+
+The 44.12.2 stores question again gave its answer and remained running
+after 40 seconds.

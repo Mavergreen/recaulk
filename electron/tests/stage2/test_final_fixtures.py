@@ -32,6 +32,12 @@ class Fixtures(unittest.TestCase):
     def run_one(self):
         return driver.one(self.start, self.version, self.cell, self.slug, 2, 100, lambda: 1)
 
+    def test_guest_mixed_target(self):
+        words = driver.launch_words('browser-window-insecure-content', 1, dict(port=1, token='t'), 'data', 'scratch')
+        self.assertEqual([w for w in words if w.startswith('mixedTarget=')], ['mixedTarget=dotted'])
+        self.assertEqual(driver.launch_words(self.slug, 2, dict(port=2, token='u'), 'd', 's'),
+                         ['fixture=' + self.slug, 'step=2', 'port=2', 'token=u', 'data=d', 'scratch=s'])
+
     def test_tls_control_requires_the_host_match(self):
         slug = 'browser-window-insecure-content'
         driver.check_pin(slug, ['guest certificate matched'])
