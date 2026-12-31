@@ -38,6 +38,9 @@ static double EHPayloadDouble(NSDictionary *payload, NSString *key) {
     id value = payload[key];
     return [value isKindOfClass:[NSNumber class]] ? [(NSNumber *)value doubleValue] : 0.0;
 }
+static BOOL EHPayloadHasNumber(NSDictionary *payload, NSString *key) {
+    return [payload[key] isKindOfClass:[NSNumber class]];
+}
 
 @implementation EHApp {
     id<EHEngine> _engine;            // makes every window's page
@@ -377,7 +380,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
 
 // Nothing is made before the acceptance, and what is made has the preferences that this gives, never those that the app gave.
 - (NSDictionary *)createWindow:(NSDictionary *)payload {
-    NSNumber *windowId = @([payload[@"windowId"] integerValue]);
+    NSNumber *windowId = @(EHPayloadInteger(payload, @"windowId"));
     NSString *why = nil;
     NSMutableDictionary *creation = [self creation:payload[@"creation"] ofKinds:@[@"browser-window", @"browser-view", @"web-contents-view"] why:&why];
     id<EHAccepted> accepted = creation ? [self accept:creation why:&why] : nil;
@@ -406,7 +409,7 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     id<EHAccepted> accepted = creation ? [self accept:creation why:&why] : nil;
     if (!accepted) return refusedBecause(why);
     if (!_processes) _processes = [[NSMutableDictionary alloc] init];
-    _processes[@([payload[@"processId"] integerValue])] = accepted;
+    _processes[@(EHPayloadInteger(payload, @"processId"))] = accepted;
     return @{};
 }
 
@@ -566,7 +569,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     }
     if ([method isEqualToString:@"process.accept"]) return [self acceptProcess:payload];
     if ([method isEqualToString:@"process.made"] || [method isEqualToString:@"process.notMade"]) {
-        NSNumber *processId = @([payload[@"processId"] integerValue]);
+        NSNumber *processId = @(EHPayloadInteger(payload, @"processId"));
         if (_processes[processId] && [method isEqualToString:@"process.made"]) [_acceptor creationWasMade:_processes[processId]];
         [_processes removeObjectForKey:processId];
         return [NSNull null];
@@ -615,11 +618,11 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         NSString *url = payload[@"url"];
         // Debug override for the app's first window, to test a page directly.
         const char *override = EHSwitch("EH_START_URL");
-        if (override && [payload[@"windowId"] integerValue] == 1) {
+        if (override && EHPayloadInteger(payload, @"windowId") == 1) {
             url = [NSString stringWithUTF8String:override];
             NSLog(@"[host] EH_START_URL overriding first window -> %@", url);
         }
-        [[[self windowForPayload:payload] page] loadURL:url number:[payload[@"loadId"] integerValue]];
+        [[[self windowForPayload:payload] page] loadURL:url number:EHPayloadInteger(payload, @"loadId")];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.show"]) {
@@ -637,11 +640,11 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.answerUnload"]) {
-        [[self windowForPayload:payload] answer:payload[@"requestId"] with:[payload[@"leaves"] boolValue]];
+        [[self windowForPayload:payload] answer:payload[@"requestId"] with:EHPayloadBool(payload, @"leaves")];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.answerPermission"]) {
-        [[self windowForPayload:payload] answer:payload[@"requestId"] with:[payload[@"allow"] boolValue]];
+        [[self windowForPayload:payload] answer:payload[@"requestId"] with:EHPayloadBool(payload, @"allow")];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.destroy"]) {   // as in Electron, the page isn't asked and isn't told
@@ -654,22 +657,22 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         if (native) {
             // Bounds are the window's own rectangle, title bar included; the
             // content rectangle is asked for separately.
-            BOOL contentRelative = [payload[@"content"] boolValue];
+            BOOL contentRelative = EHPayloadBool(payload, @"content");
             NSRect updated = [native frame];
             if (contentRelative) {
                 NSRect content = [native contentRectForFrameRect:updated];
-                if (payload[@"width"]) content.size.width = [payload[@"width"] doubleValue];
-                if (payload[@"height"]) content.size.height = [payload[@"height"] doubleValue];
+                if (EHPayloadHasNumber(payload, @"width")) content.size.width = EHPayloadDouble(payload, @"width");
+                if (EHPayloadHasNumber(payload, @"height")) content.size.height = EHPayloadDouble(payload, @"height");
                 updated = [native frameRectForContentRect:content];
             } else {
-                if (payload[@"width"]) updated.size.width = [payload[@"width"] doubleValue];
-                if (payload[@"height"]) updated.size.height = [payload[@"height"] doubleValue];
+                if (EHPayloadHasNumber(payload, @"width")) updated.size.width = EHPayloadDouble(payload, @"width");
+                if (EHPayloadHasNumber(payload, @"height")) updated.size.height = EHPayloadDouble(payload, @"height");
             }
             // Cocoa's origin is bottom-left; Electron's bounds are top-left.
-            if (payload[@"x"]) updated.origin.x = [payload[@"x"] doubleValue];
-            if (payload[@"y"]) {
+            if (EHPayloadHasNumber(payload, @"x")) updated.origin.x = EHPayloadDouble(payload, @"x");
+            if (EHPayloadHasNumber(payload, @"y")) {
                 CGFloat screenHeight = [[NSScreen mainScreen] frame].size.height;
-                CGFloat top = [payload[@"y"] doubleValue];
+                CGFloat top = EHPayloadDouble(payload, @"y");
                 if (contentRelative)
                     top -= NSHeight(updated) - NSHeight([native contentRectForFrameRect:updated]);
                 updated.origin.y = screenHeight - top - updated.size.height;
@@ -680,7 +683,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     }
     if ([method isEqualToString:@"window.setAlwaysOnTop"]) {
         NSWindow *native = [[self windowForPayload:payload] window];
-        [native setLevel:[payload[@"flag"] boolValue] ? NSFloatingWindowLevel : NSNormalWindowLevel];
+        [native setLevel:EHPayloadBool(payload, @"flag") ? NSFloatingWindowLevel : NSNormalWindowLevel];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.maximize"]) {
@@ -761,40 +764,40 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         else if ([what isEqualToString:@"moveTop"]) [native orderFrontRegardless];
         else if ([what isEqualToString:@"flashFrame"]) [EHCurrentApplication() requestUserAttention:NSInformationalRequest];
         else if ([what isEqualToString:@"setFullScreen"]) {
-            BOOL wanted = [payload[@"flag"] boolValue];
+            BOOL wanted = EHPayloadBool(payload, @"flag");
             BOOL current = ([native styleMask] & NSFullScreenWindowMask) != 0;
             if (wanted != current) [native toggleFullScreen:nil];
         }
         else if ([what isEqualToString:@"setFullScreenable"])
-            [window setFullScreenable:[payload[@"flag"] boolValue]];
+            [window setFullScreenable:EHPayloadBool(payload, @"flag")];
         else if ([what isEqualToString:@"setResizable"]) {
             NSUInteger mask = [native styleMask];
-            if ([payload[@"flag"] boolValue]) mask |= NSResizableWindowMask;
+            if (EHPayloadBool(payload, @"flag")) mask |= NSResizableWindowMask;
             else mask &= ~NSResizableWindowMask;
             [native setStyleMask:mask];
         }
-        else if ([what isEqualToString:@"setMovable"]) [native setMovable:[payload[@"flag"] boolValue]];
-        else if ([what isEqualToString:@"setOpacity"]) [native setAlphaValue:[payload[@"value"] doubleValue]];
+        else if ([what isEqualToString:@"setMovable"]) [native setMovable:EHPayloadBool(payload, @"flag")];
+        else if ([what isEqualToString:@"setOpacity"]) [native setAlphaValue:EHPayloadDouble(payload, @"value")];
         else if ([what isEqualToString:@"setDocumentEdited"])
-            [native setDocumentEdited:[payload[@"flag"] boolValue]];
+            [native setDocumentEdited:EHPayloadBool(payload, @"flag")];
         else if ([what isEqualToString:@"setRepresentedFilename"])
             [native setRepresentedFilename:payload[@"value"] ?: @""];
         else if ([what isEqualToString:@"setAspectRatio"]) {
-            double ratio = [payload[@"value"] doubleValue];
+            double ratio = EHPayloadDouble(payload, @"value");
             if (ratio > 0) [native setContentAspectRatio:NSMakeSize(ratio, 1)];
             else [native setContentResizeIncrements:NSMakeSize(1, 1)];
         }
         else if ([what isEqualToString:@"setMaximumSize"])
-            [native setContentMaxSize:NSMakeSize([payload[@"width"] doubleValue] ?: FLT_MAX,
-                                                 [payload[@"height"] doubleValue] ?: FLT_MAX)];
+            [native setContentMaxSize:NSMakeSize(EHPayloadDouble(payload, @"width") ?: FLT_MAX,
+                                                 EHPayloadDouble(payload, @"height") ?: FLT_MAX)];
         else if ([what isEqualToString:@"setMinimumSize"])
-            [native setContentMinSize:NSMakeSize([payload[@"width"] doubleValue],
-                                                 [payload[@"height"] doubleValue])];
+            [native setContentMinSize:NSMakeSize(EHPayloadDouble(payload, @"width"),
+                                                 EHPayloadDouble(payload, @"height"))];
         else if ([what isEqualToString:@"setSkipTaskbar"]) { /* no taskbar on this platform */ }
         else if ([what isEqualToString:@"setVisibleOnAllWorkspaces"]) {
             NSUInteger behavior =
                 [native collectionBehavior] & ~NSWindowCollectionBehaviorCanJoinAllSpaces;
-            if ([payload[@"flag"] boolValue]) behavior |= NSWindowCollectionBehaviorCanJoinAllSpaces;
+            if (EHPayloadBool(payload, @"flag")) behavior |= NSWindowCollectionBehaviorCanJoinAllSpaces;
             [native setCollectionBehavior:behavior];
         }
         return [NSNull null];
@@ -804,11 +807,11 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     if ([method isEqualToString:@"app.dock"]) {
         NSString *what = payload[@"what"];
         if ([what isEqualToString:@"bounce"]) {
-            return @([EHCurrentApplication() requestUserAttention:[payload[@"critical"] boolValue]
+            return @([EHCurrentApplication() requestUserAttention:EHPayloadBool(payload, @"critical")
                 ? NSCriticalRequest : NSInformationalRequest]);
         }
         if ([what isEqualToString:@"cancelBounce"]) {
-            [EHCurrentApplication() cancelUserAttentionRequest:[payload[@"requestId"] integerValue]];
+            [EHCurrentApplication() cancelUserAttentionRequest:EHPayloadInteger(payload, @"requestId")];
             return [NSNull null];
         }
         if ([what isEqualToString:@"setIcon"]) {
@@ -853,7 +856,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
                  @"launchItems": @[]};
     }
     if ([method isEqualToString:@"app.setLoginItemSettings"]) {
-        [self setLoginItemPresent:[payload[@"openAtLogin"] boolValue]];
+        [self setLoginItemPresent:EHPayloadBool(payload, @"openAtLogin")];
         return [NSNull null];
     }
     if ([method isEqualToString:@"shell.bounceDownload"]) {
@@ -975,7 +978,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         // Cocoa always makes the first button the default one, so the buttons
         // are added starting from the app's chosen default and the click is
         // mapped back to the app's own ordering afterwards.
-        NSInteger defaultId = payload[@"defaultId"] ? [payload[@"defaultId"] integerValue] : 0;
+        NSInteger defaultId = EHPayloadHasNumber(payload, @"defaultId") ? EHPayloadInteger(payload, @"defaultId") : 0;
         if (defaultId < 0 || defaultId >= (NSInteger)[buttons count]) defaultId = 0;
         NSMutableArray *order = [NSMutableArray array];
         [order addObject:@(defaultId)];
@@ -984,7 +987,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         for (NSNumber *index in order) {
             [alert addButtonWithTitle:buttons[[index unsignedIntegerValue]]];
         }
-        NSInteger cancelId = payload[@"cancelId"] ? [payload[@"cancelId"] integerValue] : -1;
+        NSInteger cancelId = EHPayloadHasNumber(payload, @"cancelId") ? EHPayloadInteger(payload, @"cancelId") : -1;
         if (cancelId >= 0 && cancelId < (NSInteger)[buttons count]) {
             NSUInteger slot = [order indexOfObject:@(cancelId)];
             if (slot != NSNotFound) [[[alert buttons] objectAtIndex:slot] setKeyEquivalent:@"\033"];
@@ -993,7 +996,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
             [alert setShowsSuppressionButton:YES];
             [[alert suppressionButton] setTitle:payload[@"checkboxLabel"]];
             [[alert suppressionButton] setState:
-                [payload[@"checkboxChecked"] boolValue] ? NSOnState : NSOffState];
+                EHPayloadBool(payload, @"checkboxChecked") ? NSOnState : NSOffState];
         }
         NSWindow *parent = [[self windowForPayload:payload] window];
         NSInteger clicked;
@@ -1048,7 +1051,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
             }
         }
         if (payload[@"nameFieldLabel"]) [panel setNameFieldLabel:payload[@"nameFieldLabel"]];
-        if (payload[@"showsTagField"]) [panel setShowsTagField:[payload[@"showsTagField"] boolValue]];
+        if (EHPayloadHasNumber(payload, @"showsTagField")) [panel setShowsTagField:EHPayloadBool(payload, @"showsTagField")];
         NSArray *properties = payload[@"properties"] ?: @[];
         [panel setCanCreateDirectories:![properties containsObject:@"dontAddToRecent"]];
         [panel setShowsHiddenFiles:[properties containsObject:@"showHiddenFiles"]];
@@ -1124,12 +1127,12 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.setSpellChecking"]) {
-        [[[self windowForPayload:payload] page] setSpellChecking:[payload[@"enabled"] boolValue]];
+        [[[self windowForPayload:payload] page] setSpellChecking:EHPayloadBool(payload, @"enabled")];
         return [NSNull null];
     }
     if ([method isEqualToString:@"window.goToIndex"]) {
         id<EHEngineView> page = [[self windowForPayload:payload] page];
-        [page goToIndex:[payload[@"index"] integerValue]];
+        [page goToIndex:EHPayloadInteger(payload, @"index")];
         return @{@"url": [page historyURL] ?: @""};
     }
     if ([method isEqualToString:@"window.reloadRenderer"]) {
@@ -1142,8 +1145,8 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         NSView *view = [[window window] contentView];
         NSPoint where;
         if (payload[@"x"] && view) {
-            where = NSMakePoint([payload[@"x"] doubleValue],
-                                NSHeight([view bounds]) - [payload[@"y"] doubleValue]);
+            where = NSMakePoint(EHPayloadDouble(payload, @"x"),
+                                NSHeight([view bounds]) - EHPayloadDouble(payload, @"y"));
         } else if (view) {
             NSPoint mouse = [[window window] mouseLocationOutsideOfEventStream];
             where = [view convertPoint:mouse fromView:nil];
@@ -1251,8 +1254,8 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         NSView *anchorView = [window contentView];
         if (!anchorView) return [NSNull null];
         NSRect box = payload[@"x"] ?
-            NSMakeRect([payload[@"x"] doubleValue],
-                       NSHeight([anchorView bounds]) - [payload[@"y"] doubleValue], 1, 1) :
+            NSMakeRect(EHPayloadDouble(payload, @"x"),
+                       NSHeight([anchorView bounds]) - EHPayloadDouble(payload, @"y"), 1, 1) :
             NSMakeRect(NSMidX([anchorView bounds]), NSMidY([anchorView bounds]), 1, 1);
         [picker showRelativeToRect:box ofView:anchorView preferredEdge:NSMinYEdge];
         return [NSNull null];
@@ -1265,10 +1268,10 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         NSView *parent = [webView superview];
         if (!parent) return [NSNull null];
         // Bounds arrive in the top-left origin the app side works in.
-        CGFloat height = [payload[@"height"] doubleValue];
-        NSRect frame = NSMakeRect([payload[@"x"] doubleValue],
-                                  NSHeight([parent bounds]) - [payload[@"y"] doubleValue] - height,
-                                  [payload[@"width"] doubleValue], height);
+        CGFloat height = EHPayloadDouble(payload, @"height");
+        NSRect frame = NSMakeRect(EHPayloadDouble(payload, @"x"),
+                                  NSHeight([parent bounds]) - EHPayloadDouble(payload, @"y") - height,
+                                  EHPayloadDouble(payload, @"width"), height);
         [webView setFrame:frame];
         return [NSNull null];
     }
@@ -1283,10 +1286,10 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     if ([method isEqualToString:@"view.setAutoResize"]) {
         NSView *webView = [[[self windowForPayload:payload] page] view];
         NSUInteger mask = NSViewNotSizable;
-        if ([payload[@"width"] boolValue]) mask |= NSViewWidthSizable;
-        if ([payload[@"height"] boolValue]) mask |= NSViewHeightSizable;
-        if ([payload[@"horizontal"] boolValue]) mask |= NSViewMinXMargin | NSViewMaxXMargin;
-        if ([payload[@"vertical"] boolValue]) mask |= NSViewMinYMargin | NSViewMaxYMargin;
+        if (EHPayloadBool(payload, @"width")) mask |= NSViewWidthSizable;
+        if (EHPayloadBool(payload, @"height")) mask |= NSViewHeightSizable;
+        if (EHPayloadBool(payload, @"horizontal")) mask |= NSViewMinXMargin | NSViewMaxXMargin;
+        if (EHPayloadBool(payload, @"vertical")) mask |= NSViewMinYMargin | NSViewMaxYMargin;
         [webView setAutoresizingMask:mask];
         return [NSNull null];
     }
@@ -1295,7 +1298,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         return [NSNull null];
     }
     if ([method isEqualToString:@"view.addToWindow"]) {
-        EHWindow *view = [self windowWithId:[payload[@"viewId"] integerValue]];
+        EHWindow *view = [self windowWithId:EHPayloadInteger(payload, @"viewId")];
         EHWindow *host = [self windowForPayload:payload];
         if (view && host) {
             NSView *content = [[host window] contentView];
@@ -1308,8 +1311,8 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     if ([method isEqualToString:@"desktop.getSources"]) {
         NSArray *types = payload[@"types"] ?: @[@"screen"];
         NSSize thumbnail = NSMakeSize(
-            [payload[@"thumbnailWidth"] doubleValue] ?: 150,
-            [payload[@"thumbnailHeight"] doubleValue] ?: 150);
+            EHPayloadDouble(payload, @"thumbnailWidth") ?: 150,
+            EHPayloadDouble(payload, @"thumbnailHeight") ?: 150);
         NSMutableArray *sources = [NSMutableArray array];
 
         if ([types containsObject:@"screen"]) {
@@ -1451,7 +1454,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     }
     if ([method isEqualToString:@"clipboard.write"]) {
         NSPasteboard *board = [self pasteboardNamed:payload[@"pasteboard"]];
-        if (![payload[@"append"] boolValue]) [board clearContents];
+        if (!EHPayloadBool(payload, @"append")) [board clearContents];
         NSDictionary *data = payload[@"data"];
         if ([data[@"text"] isKindOfClass:[NSString class]])
             [board setString:data[@"text"] forType:NSPasteboardTypeString];
@@ -1543,7 +1546,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         return blockerId;
     }
     if ([method isEqualToString:@"power.stopBlocker"]) {
-        NSNumber *blockerId = @([payload[@"blockerId"] integerValue]);
+        NSNumber *blockerId = @(EHPayloadInteger(payload, @"blockerId"));
         NSNumber *assertion = _powerBlockers[blockerId];
         if (assertion) {
             IOPMAssertionRelease((IOPMAssertionID)[assertion unsignedIntValue]);
@@ -1607,7 +1610,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
                 addObserver:self selector:@selector(distributedNotification:)
                        name:name object:nil];
         }
-        return @([payload[@"subscriptionId"] integerValue]);
+        return @(EHPayloadInteger(payload, @"subscriptionId"));
     }
 
     // --- shell ---
@@ -1637,8 +1640,8 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         NSSize size = [image size];
         NSString *operation = payload[@"operation"];
         if ([operation isEqualToString:@"resize"]) {
-            CGFloat width = [payload[@"width"] doubleValue] ?: size.width;
-            CGFloat height = [payload[@"height"] doubleValue] ?: size.height;
+            CGFloat width = EHPayloadDouble(payload, @"width") ?: size.width;
+            CGFloat height = EHPayloadDouble(payload, @"height") ?: size.height;
             NSImage *resized = [[[NSImage alloc] initWithSize:NSMakeSize(width, height)] autorelease];
             [resized lockFocus];
             [image drawInRect:NSMakeRect(0, 0, width, height)
@@ -1646,8 +1649,8 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
             [resized unlockFocus];
             image = resized;
         } else if ([operation isEqualToString:@"crop"]) {
-            NSRect box = NSMakeRect([payload[@"x"] doubleValue], [payload[@"y"] doubleValue],
-                                    [payload[@"width"] doubleValue], [payload[@"height"] doubleValue]);
+            NSRect box = NSMakeRect(EHPayloadDouble(payload, @"x"), EHPayloadDouble(payload, @"y"),
+                                    EHPayloadDouble(payload, @"width"), EHPayloadDouble(payload, @"height"));
             NSImage *cropped = [[[NSImage alloc] initWithSize:box.size] autorelease];
             [cropped lockFocus];
             [image drawInRect:NSMakeRect(0, 0, box.size.width, box.size.height)
@@ -1659,7 +1662,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:[image TIFFRepresentation]];
         BOOL jpeg = [payload[@"format"] isEqualToString:@"jpeg"];
         NSDictionary *properties = jpeg
-            ? @{NSImageCompressionFactor: @([payload[@"quality"] doubleValue] ?: 0.9)}
+            ? @{NSImageCompressionFactor: @(EHPayloadDouble(payload, @"quality") ?: 0.9)}
             : @{};
         NSData *out = [rep representationUsingType:(jpeg ? NSJPEGFileType : NSPNGFileType)
                                         properties:properties];
@@ -1670,10 +1673,10 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     // --- global shortcuts ---
     if ([method isEqualToString:@"globalShortcut.register"]) {
         return @([self registerHotKey:payload[@"accelerator"]
-                          shortcutId:[payload[@"shortcutId"] integerValue]]);
+                          shortcutId:EHPayloadInteger(payload, @"shortcutId")]);
     }
     if ([method isEqualToString:@"globalShortcut.unregister"]) {
-        [self unregisterHotKeyWithId:[payload[@"shortcutId"] integerValue]];
+        [self unregisterHotKeyWithId:EHPayloadInteger(payload, @"shortcutId")];
         return [NSNull null];
     }
     if ([method isEqualToString:@"globalShortcut.unregisterAll"]) {
@@ -1688,9 +1691,9 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         if ([payload[@"subtitle"] length]) [note setSubtitle:payload[@"subtitle"]];
         [note setInformativeText:payload[@"body"] ?: @""];
         [note setUserInfo:@{@"notificationId": payload[@"notificationId"] ?: @0}];
-        if ([payload[@"silent"] boolValue] == NO)
+        if (EHPayloadBool(payload, @"silent") == NO)
             [note setSoundName:NSUserNotificationDefaultSoundName];
-        if ([payload[@"hasReply"] boolValue]) {
+        if (EHPayloadBool(payload, @"hasReply")) {
             [note setHasReplyButton:YES];
             if ([payload[@"replyPlaceholder"] length])
                 [note setResponsePlaceholder:payload[@"replyPlaceholder"]];
@@ -1728,7 +1731,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     if ([method isEqualToString:@"tray.create"]) {
         NSStatusItem *item = [[[NSStatusBar systemStatusBar]
             statusItemWithLength:NSVariableStatusItemLength] retain];
-        NSNumber *trayId = @([payload[@"trayId"] integerValue]);
+        NSNumber *trayId = @(EHPayloadInteger(payload, @"trayId"));
         [item setHighlightMode:YES];
         [item setTarget:self];
         [item setAction:@selector(trayClicked:)];
@@ -1742,26 +1745,26 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
     }
     if ([method isEqualToString:@"tray.setImage"]) {
         [self applyTrayImage:payload[@"image"]
-                      toItem:_trays[@([payload[@"trayId"] integerValue])]];
+                      toItem:_trays[@(EHPayloadInteger(payload, @"trayId"))]];
         return [NSNull null];
     }
     if ([method isEqualToString:@"tray.setToolTip"]) {
-        NSStatusItem *item = _trays[@([payload[@"trayId"] integerValue])];
+        NSStatusItem *item = _trays[@(EHPayloadInteger(payload, @"trayId"))];
         [item setToolTip:payload[@"tooltip"] ?: @""];
         return [NSNull null];
     }
     if ([method isEqualToString:@"tray.setTitle"]) {
-        NSStatusItem *item = _trays[@([payload[@"trayId"] integerValue])];
+        NSStatusItem *item = _trays[@(EHPayloadInteger(payload, @"trayId"))];
         [item setTitle:payload[@"title"] ?: @""];
         return [NSNull null];
     }
     if ([method isEqualToString:@"tray.setContextMenu"]) {
-        NSStatusItem *item = _trays[@([payload[@"trayId"] integerValue])];
+        NSStatusItem *item = _trays[@(EHPayloadInteger(payload, @"trayId"))];
         [item setMenu:[self buildMenuFromTemplate:payload[@"template"]]];
         return [NSNull null];
     }
     if ([method isEqualToString:@"tray.destroy"]) {
-        NSNumber *trayId = @([payload[@"trayId"] integerValue]);
+        NSNumber *trayId = @(EHPayloadInteger(payload, @"trayId"));
         NSStatusItem *item = _trays[trayId];
         if (item) [[NSStatusBar systemStatusBar] removeStatusItem:item];
         [_trays removeObjectForKey:trayId];
@@ -1778,16 +1781,16 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         return [NSNull null];
     }
     if ([method isEqualToString:@"download.pause"]) {
-        return @{@"paused": [self pauseDownload:@([payload[@"downloadId"] integerValue])] ? @YES : @NO};
+        return @{@"paused": [self pauseDownload:@(EHPayloadInteger(payload, @"downloadId"))] ? @YES : @NO};
     }
     if ([method isEqualToString:@"download.canResume"]) {
-        NSNumber *key = @([payload[@"downloadId"] integerValue]);
+        NSNumber *key = @(EHPayloadInteger(payload, @"downloadId"));
         NSMutableDictionary *info = _downloadInfo[key];
         return @(_pausing[key] != nil || ([info[@"paused"] boolValue] &&
                  (_downloadResumeData[key] != nil || info[@"resumeFrom"] != nil)));
     }
     if ([method isEqualToString:@"download.cancel"]) {
-        NSNumber *key = @([payload[@"downloadId"] integerValue]);
+        NSNumber *key = @(EHPayloadInteger(payload, @"downloadId"));
         id<EHEngineDownload> download = [[_downloads[key] retain] autorelease];
         [_downloads removeObjectForKey:key];   // first: the engine may report the end inside the cancel
         [download cancelWithResumeData:^(NSData *resumeData) {}];
@@ -1796,7 +1799,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         return [NSNull null];
     }
     if ([method isEqualToString:@"download.setSavePath"]) {
-        NSNumber *key = @([payload[@"downloadId"] integerValue]);
+        NSNumber *key = @(EHPayloadInteger(payload, @"downloadId"));
         NSMutableDictionary *info = _downloadInfo[key];
         if (info && payload[@"path"]) info[@"savePath"] = payload[@"path"];
         return [NSNull null];
@@ -1833,7 +1836,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
                 privileges = parsed;
             }
         } else {
-            privileges = [payload[@"privileged"] boolValue] ? [NSSet setWithObject:@"standard"] : [NSSet set];
+            privileges = EHPayloadBool(payload, @"privileged") ? [NSSet setWithObject:@"standard"] : [NSSet set];
         }
         return @([[self storeOf:partitionOf(payload)] registerScheme:payload[@"scheme"] privileges:privileges]);
     }
