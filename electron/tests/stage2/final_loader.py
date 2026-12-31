@@ -170,11 +170,16 @@ def install_runtime(home, source):
 
 def guest_options(home, stores, arguments):
     pin = 'fixture=browser-window-insecure-content' in arguments
-    if not stores and not pin:
+    windows = 'fixture=browser-window-permission' in arguments
+    if windows and (stores or sum(arg.startswith('fixture=') for arg in arguments) != 1):
+        raise ValueError('permission windows require only the permission fixture')
+    if not stores and not pin and not windows:
         return {}
     env = dict(RECAULK_DISPOSABLE_GUEST='1',
                RECAULK_ELECTRON_PROBES=os.environ.get('RECAULK_ELECTRON_PROBES', ''))
-    if pin:
+    if windows:
+        env['LOADER_TEST_GUEST_WINDOWS'] = '1'
+    elif pin:
         if stores:
             raise ValueError('the HTTPS fixture needs an in-memory store')
         # Snapshot the leaf before the app runs. Never pass the private key.

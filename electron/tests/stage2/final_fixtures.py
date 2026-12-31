@@ -133,6 +133,13 @@ def configured(events, cell):
     return (('browser-window', cell['class']) in made and (cell['kind'], cell['class']) in made)
 
 
+def check_windows(slug, calls):
+    if slug == 'browser-window-permission':
+        windows = [line for line in calls if line.startswith('permission window ')]
+        if windows != ['permission window visible'] * 2:
+            raise ValueError('missing visible permission windows: %r' % windows)
+
+
 def check_pin(slug, calls):
     if slug == 'browser-window-insecure-content':
         if 'guest certificate matched' not in calls or 'guest certificate mismatch' in calls:
@@ -176,6 +183,7 @@ def start(home, version, cell, slug, step, inputs, limit):
         lines = output.read().decode('utf-8').splitlines()
     recorded = loader.lines(calls)
     check_pin(slug, recorded)
+    check_windows(slug, recorded)
     if stores and 'guest identified stores' not in recorded:
         raise ValueError('missing guest store control')
     events = [decode(line)['event'] for line in loader.lines(log)]

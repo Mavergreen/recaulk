@@ -32,6 +32,14 @@ class Fixtures(unittest.TestCase):
     def run_one(self):
         return driver.one(self.start, self.version, self.cell, self.slug, 2, 100, lambda: 1)
 
+    def test_permission_needs_two_visible_windows(self):
+        slug = 'browser-window-permission'
+        yes = 'permission window visible'
+        driver.check_windows(slug, [yes, 'activate', yes])
+        driver.check_windows('other', [])
+        for calls in ([], [yes], [yes] * 3, [yes, 'permission window hidden', yes]):
+            self.assertRaises(ValueError, driver.check_windows, slug, calls)
+
     def test_guest_mixed_target(self):
         words = driver.launch_words('browser-window-insecure-content', 1, dict(port=1, token='t'), 'data', 'scratch')
         self.assertEqual([w for w in words if w.startswith('mixedTarget=')], ['mixedTarget=dotted'])

@@ -23,6 +23,15 @@ def sample():
 
 
 class Launcher(unittest.TestCase):
+    def test_permission_windows_only_for_the_named_fixture(self):
+        import final_loader as loader
+        arg = 'fixture=browser-window-permission'
+        self.assertEqual(loader.guest_options('', False, [arg])['LOADER_TEST_GUEST_WINDOWS'], '1')
+        self.assertEqual(loader.guest_options('', False, [arg + '-other']), {})
+        for args in ([arg, arg], [arg, 'fixture=other'], [arg, 'fixture=browser-window-insecure-content']):
+            self.assertRaises(ValueError, loader.guest_options, '', False, args)
+        self.assertRaises(ValueError, loader.guest_options, '', True, [arg])
+
     def test_pin_is_only_for_the_insecure_content_launch(self):
         import final_loader as loader
         home = tempfile.mkdtemp()
