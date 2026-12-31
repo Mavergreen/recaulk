@@ -1389,3 +1389,42 @@ that a second cleanup error preserves the launch error. In
 `electron/tests/stage2`, `python3 -B -m unittest test_final_stores
 test_final_fixtures test_final_loader test_verify_final` passed 65
 checks, as did Python 2.7.
+
+### Run C 52889579346 on 2026-12-30
+
+[The guest job](https://github.com/Mavergreen/recaulk/actions/runs/52889579346/job/163756371821)
+ran commit `bf9a6c5`, carrying the eight approved test files from
+`3114a75` and `4d06016` over `e4a8b7b`. Linux passed 200 host-agnostic
+suites, 603 probe verification tests, C acceptance, fixture comparison,
+and conformance. The macOS tier passed. Replay with
+`python3 -B electron/tests/probes/judge.py LOG` and
+`python3 -B electron/tests/stage2/verify_final.py LOG`.
+
+The fresh user, WebKit1 baseline, all 10 class/kind/version entries,
+and `converted-named-stores` passed. Stage 2 remained INCOMPLETE.
+
+| Electron | Passed | Incomplete | Total |
+| --- | ---: | ---: | ---: |
+| 28.3.3 | 42 | 0 | 42 |
+| 44.12.2 | 42 | 0 | 42 |
+
+All six permission cases now displayed both app windows inside the
+disposable guest: `grep -c` gave 12 for `fixture-phase where`, 12 for
+`fixture-phase geolocation-request`, 12 for
+`fixture-phase permission-decision`, and 0 for
+`outside NSWindow makeKeyAndOrderFront:` or `outside NSWindow orderFront:`.
+Every permission control reported `the handler was asked` as `true` and
+`a handler's refusal reaches the page` as `error 1`. Both no-handler
+claims matched the expected values (`error 1` for geolocation and
+`false` for notifications).
+
+`converted-named-stores: PASS` completed all six phases (`seed`, `hold`,
+`peer`, `overlap`, `clear`, `again`) with 5 identified launches and 0
+occurrences of `Errno 66` or `Directory not empty`.
+
+Two items remain non-PASS in `stage2-final`:
+
+- `units: INCOMPLETE wk_bridge` (`CASE wk file_page_fetches_a_file
+  NOTRUN partial: WebKit refuses what Electron allows by default`, F10).
+- `cap:node-keychain: BLOCKED signing` until each converted app is
+  signed separately.
