@@ -1428,3 +1428,13 @@ Two items remain non-PASS in `stage2-final`:
   NOTRUN partial: WebKit refuses what Electron allows by default`, F10).
 - `cap:node-keychain: BLOCKED signing` until each converted app is
   signed separately.
+
+### Maintainer decisions on 2026-12-31
+
+- **F10 (`file_page_fetches_a_file`):** Accepted and documented as a
+  `partial` WebKit compatibility difference (not reported as a pass;
+  kept visible in `wk_bridge` output for apps relying on Electron's
+  default `grantFileProtocolExtraPrivileges` behavior).
+- **Direct `WKWebView` `paste:` and three `_close` calls:** Approved
+  as deviations for `drydock-objc` strict checking. `cap:node-keychain`
+  remains `BLOCKED signing` until Drydock signs each app separately.
