@@ -398,7 +398,7 @@ function build(channel, env) {
   //       ended of the one leaves the other alone. A name is only itself, whatever its case. UNVERIFIED, read in v28.3.3's
   //       protocol_registry.cc: a second handler of a kind is refused, and the first stays.
   let schemeHandlers = [];             // of {partition, kind, name, handler}: kind is 'registered' or 'intercepted'
-  const privilegedSchemes = new Set();
+  const privilegedSchemes = new Map();
   const handlerOf = (partition, kind, name) =>
     schemeHandlers.find((each) => each.partition === partition && each.kind === kind && each.name === name);
   // The engine is asked for a scheme once, whatever its kind; and not for a name that no address has, as they are in lower case
@@ -410,9 +410,12 @@ function build(channel, env) {
     if (handlerOf(partition, kind, name)) return false;
     const asks = concernsEngine(partition, name), added = { partition, kind, name, handler };
     schemeHandlers.push(added);          // first: a page may ask as soon as the engine has it
-    if (!asks || channel.callSync('protocol.register', {
-      scheme: name, privileged: privilegedSchemes.has(name), partition: partition || undefined,
-    })) return true;
+    const key = name.toLowerCase();
+    const callPayload = {
+      scheme: name, privileged: privilegedSchemes.has(key), partition: partition || undefined,
+    };
+    if (privilegedSchemes.has(key)) callPayload.privileges = privilegedSchemes.get(key);
+    if (!asks || channel.callSync('protocol.register', callPayload)) return true;
     schemeHandlers = schemeHandlers.filter((each) => each !== added);
     return false;
   }
@@ -448,8 +451,9 @@ function build(channel, env) {
     registerSchemesAsPrivileged(schemes) {
       const all = [...(schemes || [])].filter((entry) => entry && entry.scheme)
         .map(({ scheme, privileges }) => ({ name: String(scheme).toLowerCase(), privileges }));
-      for (const { name, privileges } of all) askUse(channel, 'use', { name: 'scheme_privileges', item: schemeItem(name, privileges) });
-      for (const { name } of all) privilegedSchemes.add(name);
+      const items = all.map(({ name, privileges }) => ({ name, item: schemeItem(name, privileges) }));
+      for (const { item } of items) askUse(channel, 'use', { name: 'scheme_privileges', item });
+      for (const { name, item } of items) privilegedSchemes.set(name, item);
     },
     // Each variant differs only in what the handler is allowed to hand back.
     ...Object.fromEntries(['File', 'String', 'Buffer', 'Http', 'Stream'].flatMap((what) => [

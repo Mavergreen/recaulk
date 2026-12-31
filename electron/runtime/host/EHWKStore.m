@@ -124,7 +124,13 @@ static const double kWipeSeconds = 10;   // a page that holds a database in a lo
 }
 
 - (BOOL)registerScheme:(NSString *)scheme privileges:(NSSet *)privileges {
-    if ([privileges count]) return NO;   // none can be honoured yet: Tasks 15 and 17
+    if ([privileges count]) {
+        // AWK-19 (matches EHSchemePrivilegesMatchWK in EHAccept.c): only the exact bundle Aqua WebKit enables by default.
+        // Empty/nil remains accepted here for unprivileged handler callers (engine_shared.m, engine_wk.m);
+        // EHSchemePrivilegesMatchWK("none") == 0 refuses "none" at the scheme_privileges acceptance layer.
+        NSSet *wkDefault = [NSSet setWithObjects:@"corsEnabled", @"secure", @"standard", @"supportFetchAPI", nil];
+        if (![privileges isEqualToSet:wkDefault]) return NO;
+    }
     return [_schemes add:scheme];
 }
 - (void)unregisterScheme:(NSString *)scheme { [_schemes remove:scheme]; }

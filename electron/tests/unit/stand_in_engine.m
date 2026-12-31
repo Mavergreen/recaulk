@@ -6,8 +6,13 @@ NSString *standInText(id value) {
     if (CFGetTypeID(value) == CFBooleanGetTypeID()) return [value boolValue] ? @"true" : @"false";
     if ([value isKindOfClass:[NSString class]]) return [NSString stringWithFormat:@"\"%@\"", value];
     NSMutableArray *parts = [NSMutableArray array];
-    if ([value isKindOfClass:[NSArray class]] || [value isKindOfClass:[NSSet class]]) {
+    if ([value isKindOfClass:[NSArray class]]) {
         for (id each in value) [parts addObject:standInText(each)];
+        return [NSString stringWithFormat:@"[%@]", [parts componentsJoinedByString:@", "]];
+    }
+    if ([value isKindOfClass:[NSSet class]]) {
+        for (id each in value) [parts addObject:standInText(each)];
+        [parts sortUsingSelector:@selector(compare:)];
         return [NSString stringWithFormat:@"[%@]", [parts componentsJoinedByString:@", "]];
     }
     if ([value isKindOfClass:[NSDictionary class]]) {

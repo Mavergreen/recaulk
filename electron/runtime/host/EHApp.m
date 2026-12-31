@@ -1796,9 +1796,33 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
 
     // --- custom URL schemes ---
     if ([method isEqualToString:@"protocol.register"]) {
-        // The app says only whether it asked for privileges, not which.
-        return @([[self storeOf:partitionOf(payload)] registerScheme:payload[@"scheme"]
-            privileges:[payload[@"privileged"] boolValue] ? [NSSet setWithObject:@"standard"] : [NSSet set]]);
+        id rawPrivileges = payload[@"privileges"];
+        NSSet *privileges = nil;
+        if (rawPrivileges) {
+            if (![rawPrivileges isKindOfClass:[NSString class]]) return @NO;
+            NSString *item = rawPrivileges;
+            if (![item length]) return @NO;
+            if ([item isEqualToString:@"none"]) {
+                privileges = [NSSet set];
+            } else {
+                NSArray *parts = [item componentsSeparatedByString:@"+"];
+                NSString *previous = nil;
+                NSMutableSet *parsed = [NSMutableSet setWithCapacity:[parts count]];
+                NSCharacterSet *nonLetters = [[NSCharacterSet characterSetWithCharactersInString:
+                    @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"] invertedSet];
+                for (NSString *part in parts) {
+                    if (![part length] || [part isEqualToString:@"none"]) return @NO;
+                    if ([part rangeOfCharacterFromSet:nonLetters].location != NSNotFound) return @NO;
+                    if (previous && [previous compare:part options:NSLiteralSearch] != NSOrderedAscending) return @NO;
+                    [parsed addObject:part];
+                    previous = part;
+                }
+                privileges = parsed;
+            }
+        } else {
+            privileges = [payload[@"privileged"] boolValue] ? [NSSet setWithObject:@"standard"] : [NSSet set];
+        }
+        return @([[self storeOf:partitionOf(payload)] registerScheme:payload[@"scheme"] privileges:privileges]);
     }
     if ([method isEqualToString:@"protocol.unregister"]) {
         [[self storeOf:partitionOf(payload)] unregisterScheme:payload[@"scheme"]];

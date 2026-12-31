@@ -1768,6 +1768,40 @@ static void ground_beside_a_held_page(void) {
 }
 
 #define CASE(name) {#name, name}
+static void protocol_privileges_forwarded(void) {
+    [gCalls removeAllObjects];
+    command(@"protocol.register", @{@"scheme": @"paseo", @"privileged": @YES,
+                                    @"privileges": @"corsEnabled+secure+standard+supportFetchAPI"});
+    CHECK([[gCalls lastObject] isEqual:@"reply true"]
+          && [gCalls containsObject:@"store registerScheme: paseo privileges: [\"corsEnabled\", \"secure\", \"standard\", \"supportFetchAPI\"]"],
+          @"%@", gCalls);
+
+    [gCalls removeAllObjects];
+    command(@"protocol.register", @{@"scheme": @"plain", @"privileged": @YES, @"privileges": @"none"});
+    CHECK([[gCalls lastObject] isEqual:@"reply true"]
+          && [gCalls containsObject:@"store registerScheme: plain privileges: []"],
+          @"%@", gCalls);
+
+    [gCalls removeAllObjects];
+    command(@"protocol.register", @{@"scheme": @"legacy", @"privileged": @YES});
+    CHECK([[gCalls lastObject] isEqual:@"reply true"]
+          && [gCalls containsObject:@"store registerScheme: legacy privileges: [\"standard\"]"],
+          @"%@", gCalls);
+
+    [gCalls removeAllObjects];
+    command(@"protocol.register", @{@"scheme": @"legacyoff", @"privileged": @NO});
+    CHECK([[gCalls lastObject] isEqual:@"reply true"]
+          && [gCalls containsObject:@"store registerScheme: legacyoff privileges: []"],
+          @"%@", gCalls);
+
+    for (id bad in @[[NSNull null], @123, @"", @"a++b", @"+a", @"a+", @"a+a", @"none+a", @"a+none", @"standard+corsEnabled", @"a1"]) {
+        [gCalls removeAllObjects];
+        command(@"protocol.register", @{@"scheme": @"bad", @"privileged": @YES, @"privileges": bad});
+        CHECK([[gCalls lastObject] isEqual:@"reply false"] && [gCalls count] == 1, @"%@: %@", bad, gCalls);
+    }
+    [gCalls removeAllObjects];
+}
+
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
     CASE(clear_auth_cache), CASE(cookie_set), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_with_a_status), CASE(dom_ready), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
@@ -1779,6 +1813,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(forced_to_show), CASE(shown_once), CASE(closed_once),
     CASE(pause_and_resume), CASE(pause_twice), CASE(cancelled_while_pausing), CASE(no_download), CASE(paused_in_will_download), CASE(found_in_will_download),
     CASE(script_that_fails), CASE(commands_name_a_session), CASE(window_of_a_session), CASE(session_that_cannot_be_kept_apart), CASE(cookie_changes),
+    CASE(protocol_privileges_forwarded),
 };
 
 static void runCase(void (*run)(void)) {

@@ -834,6 +834,13 @@ void wk_schemes(void) {
         CHECK(![store registerScheme:name privileges:nil] && ![store handlesScheme:name], @"%@", name);
     CHECK(![store registerScheme:nil privileges:nil]);
     CHECK(![store registerScheme:@"unit" privileges:[NSSet setWithObject:@"standard"]] && ![store handlesScheme:@"unit"], @"a privilege that isn't given");
+    NSSet *withSW = [NSSet setWithObjects:@"allowServiceWorkers", @"corsEnabled", @"secure", @"standard", @"supportFetchAPI", nil];
+    CHECK(![store registerScheme:@"unit" privileges:withSW] && ![store handlesScheme:@"unit"], @"AWK-20 serviceWorker.register rejected on custom schemes");
+    NSSet *withCSP = [NSSet setWithObjects:@"bypassCSP", @"corsEnabled", @"secure", @"standard", @"supportFetchAPI", nil];
+    CHECK(![store registerScheme:@"unit" privileges:withCSP] && ![store handlesScheme:@"unit"], @"unmeasured bypassCSP rejected");
+    NSSet *wkDefault = [NSSet setWithObjects:@"corsEnabled", @"secure", @"standard", @"supportFetchAPI", nil];
+    CHECK([store registerScheme:@"awk" privileges:wkDefault] && [store handlesScheme:@"awk"], @"AWK-19 exact default bundle");
+    [store unregisterScheme:@"awk"];
     CHECK([store registerScheme:@"a+b-c.d" privileges:nil] && [store registerScheme:@"unit" privileges:nil]);
     CHECK(![store registerScheme:@"Unit" privileges:nil] && [store handlesScheme:@"UNIT"], @"twice");
     [store unregisterScheme:@"UNIT"];

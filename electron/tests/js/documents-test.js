@@ -345,6 +345,24 @@ const cases = {
     assert.strictEqual(asked, 1);
   },
 
+  async 'registerSchemesAsPrivileged forwards the exact privilege list to protocol.register'() {
+    const host = start();
+    const { protocol } = host.electron;
+    const seen = [];
+    host.answers['app.accept'] = () => ({});
+    host.answers['protocol.register'] = (p) => { seen.push(p); return 1; };
+    protocol.registerSchemesAsPrivileged([
+      { scheme: 'Paseo', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+      { scheme: 'Plain', privileges: {} },
+    ]);
+    assert.strictEqual(protocol.registerFileProtocol('paseo', () => {}), true);
+    assert.strictEqual(protocol.registerFileProtocol('plain', () => {}), true);
+    assert.deepStrictEqual(seen, [
+      { scheme: 'paseo', privileged: true, privileges: 'corsEnabled+secure+standard+supportFetchAPI', partition: undefined },
+      { scheme: 'plain', privileged: true, privileges: 'none', partition: undefined },
+    ]);
+  },
+
   // Genuine 28.3.3 and 44.12.2 (run 51949593053, schemes). They weren't asked what the older calls answer, or isProtocolHandled for a
   // scheme without a handler
   async 'protocol.handle, unhandle and isProtocolHandled answer as Electron does'() {
