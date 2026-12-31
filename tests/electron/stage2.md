@@ -1456,3 +1456,6 @@ Two items remain non-PASS in `stage2-final`:
 - **Direct `WKWebView` `paste:` and three `_close` calls:** Approved
   as deviations for `drydock-objc` strict checking. `cap:node-keychain`
   remains `BLOCKED signing` until Drydock signs each app separately.
+
+See `tests/electron/aqua-webkit-needs.md` for the full list of Aqua
+WebKit upstream needs, current deviations, and removal triggers.
