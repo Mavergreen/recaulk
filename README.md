@@ -440,6 +440,7 @@ the roots itself, for example `-Wl,-u,___recaulk_objc_activate`.
 | `main` | `___recaulk_objc_activate` | `NSControl`'s `usesSingleLineMode` and `lineBreakMode`, `NSWindow`'s `titlebarAppearsTransparent` |
 | `color` | `___recaulk_objc_activate_color` | `NSColor`'s `labelColor` and `linkColor` |
 | `timer` | `___recaulk_objc_activate_timer` | `NSTimer`'s `scheduledTimerWithTimeInterval:repeats:block:` and `timerWithTimeInterval:repeats:block:` |
+| `graphics_port` | `___recaulk_objc_activate_graphics_port` | `NSGraphicsContext`’s `CGContext` |
 | `graphics_context` | `___recaulk_objc_activate_graphics_context` | `NSGraphicsContext`'s `graphicsContextWithCGContext:flipped:` |
 | `viewcontroller` | `___recaulk_objc_activate_viewcontroller` | `NSViewController`'s seven lifecycle methods |
 | `view_menu` | `___recaulk_objc_activate_view_menu` | `NSView`'s `willOpenMenu:withEvent:` and `didCloseMenu:withEvent:` |
@@ -1325,6 +1326,17 @@ The file is one JSON object, schema 1:
   id), the SDK-relative `header` and its exact `sha256`, `aliases` (other SDK-relative paths that reach the
   same header, such as a framework's `Headers` link) and `replacements`, `{old, new}` pairs of literal text.
   Each `old` must occur exactly once in the header; shipyard refuses the recipe otherwise.
+
+`appkit-graphics-port-v1` declares the gated `CGContext` accessor.
+Select the `graphics_port` group above.
+`appkit-screen-safe-area-v1` adds the inline function
+`NSEdgeInsets RecaulkScreenSafeAreaInsets(NSScreen *screen)` to `NSScreen.h`.
+It always returns zero on all four sides, even when the binary runs on a newer
+system. Use `visibleFrame` to account for the menu bar and Dock.
+`iokit-main-port-v1` maps `IOMainPort` to Mavericks’ `IOMasterPort`.
+`appkit-pasteboard-v2` adds the owner protocol to v1’s `NSPasteboardType`.
+`appkit-about-panel-v1` supplies the application icon and version option keys as
+string constants for dictionary lookup.
 
 `foundation-array-generics-v1` gives `NSArray` and `NSMutableArray` their lightweight generic
 parameters, so `NSArray<NSString *> *` compiles against the 10.9 SDK. It adds no method signatures and

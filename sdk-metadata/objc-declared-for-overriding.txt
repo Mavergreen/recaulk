@@ -26,3 +26,5 @@ NSAccessibilityNavigableStaticText	-	accessibilityFrameForRange:	a 10.10 role pr
 NSControlTextEditingDelegate	-	controlTextDidBeginEditing:	a delegate method the app implements: 10.9's NSControl sends it to its delegate through the informal NSObject(NSControlSubclassNotifications) category, 10.10's through this protocol
 NSControlTextEditingDelegate	-	controlTextDidChange:	a delegate method the app implements: 10.9's NSControl sends it to its delegate through the informal NSObject(NSControlSubclassNotifications) category, 10.10's through this protocol
 NSControlTextEditingDelegate	-	controlTextDidEndEditing:	a delegate method the app implements: 10.9's NSControl sends it to its delegate through the informal NSObject(NSControlSubclassNotifications) category, 10.10's through this protocol
+NSPasteboardTypeOwner	-	pasteboard:provideDataForType:	the app implements this pasteboard owner callback, declared in 10.9's NSObject(NSPasteboardOwner)
+NSPasteboardTypeOwner	-	pasteboardChangedOwner:	the app can implement this optional callback, declared in 10.9's NSObject(NSPasteboardOwner)
