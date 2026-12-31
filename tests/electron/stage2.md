@@ -1344,3 +1344,48 @@ and read the page once more.
 All pages reported `navigator.cookieEnabled` as true. Neither the delay
 nor native insertion restored page readback in these cases. P6 still
 blocks scheme privileges.
+
+### Run C 52879545770 on 2026-12-30
+
+[The guest job](https://github.com/Mavergreen/recaulk/actions/runs/52879545770/job/163716668899)
+ran commit `e4a8b7b`. Linux passed 200 host suites and 599 probe tests.
+Replay with `python3 -B electron/tests/probes/judge.py LOG` and
+`python3 -B electron/tests/stage2/verify_final.py LOG`. The fresh user
+and WebKit1 baseline passed. Stage 2 was INCOMPLETE.
+
+The cookie guard now let both Foundation timing modes read the written
+cookie. Each printed `present=1 match=1` at completion. The engine
+reported `CASE webkit1 cookies_round_trip PASS`. Both paste cases passed.
+
+Against the records from 52860262319, the fixture counts were as follows.
+
+| Electron | Passed | Incomplete permission control | Total |
+| --- | ---: | ---: | ---: |
+| 28.3.3 | 39 | 3 | 42 |
+| 44.12.2 | 39 | 3 | 42 |
+
+All six mixed-content cases passed with dotted localhost. Permission
+controls returned `silent` and `false`. Counting lines in the guest log
+with `grep -c` gave 12 for `fixture-phase where`, 12 for
+`outside NSWindow makeKeyAndOrderFront:` and zero for
+`fixture-phase geolocation-request`. The test core intercepted window
+display even when the script asked to show the window. The effect of
+actual visibility on permission requests remains UNVERIFIED.
+
+Two other checks were incomplete.
+
+- `UNIT wk_bridge PASS, 1 NOTRUN: file_page_fetches_a_file` includes the
+  same partial result as 52844626950. The page's fetch returned
+  `TypeError: Load failed` and XMLHttpRequest reported `refused`.
+  The verifier requires all bridge cases to pass.
+- The engine's named stores passed. The converted app's report was
+  absent. Removing its scratch Library directory raised error 66
+  (directory not empty). The five launch attempts alone cannot tell
+  us whether their results would have passed.
+
+Local regression tests at `3114a75` reproduced error 66 and checked
+that cleanup retries leave the launch count unchanged. They also checked
+that a second cleanup error preserves the launch error. In
+`electron/tests/stage2`, `python3 -B -m unittest test_final_stores
+test_final_fixtures test_final_loader test_verify_final` passed 65
+checks, as did Python 2.7.
