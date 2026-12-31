@@ -1194,12 +1194,6 @@ function createBrowserWindow(ctx) {
     'window.restore': (w) => { w.windowState.isMinimized = false; w.emit('restore'); },
     'window.maximize': (w) => { w.windowState.isMaximized = true; w.emit('maximize'); },
     'window.unmaximize': (w) => { w.windowState.isMaximized = false; w.emit('unmaximize'); },
-    'window.move': (w, p) => {
-      if (typeof p.x === 'number') w.bounds.x = p.x;
-      if (typeof p.y === 'number') w.bounds.y = p.y;
-      w.emit('move');
-      w.emit('moved');
-    },
     'window.preloadError': (w, p) => w.webContents.emit('preload-error', {},
       p.preloadPath || '', new Error(p.error || 'preload failed')),
     'window.contextMenu': (w, p) => w.webContents.emit('context-menu', {}, {

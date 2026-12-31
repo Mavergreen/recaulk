@@ -26,6 +26,19 @@ extern CGError CGSSetWindowBackgroundBlurRadius(CGSConnectionID connection,
 // can be renamed as the thing it acts on changes.
 static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 
+static BOOL EHPayloadBool(NSDictionary *payload, NSString *key) {
+    id value = payload[key];
+    return [value isKindOfClass:[NSNumber class]] ? [(NSNumber *)value boolValue] : NO;
+}
+static NSInteger EHPayloadInteger(NSDictionary *payload, NSString *key) {
+    id value = payload[key];
+    return [value isKindOfClass:[NSNumber class]] ? [(NSNumber *)value integerValue] : 0;
+}
+static double EHPayloadDouble(NSDictionary *payload, NSString *key) {
+    id value = payload[key];
+    return [value isKindOfClass:[NSNumber class]] ? [(NSNumber *)value doubleValue] : 0.0;
+}
+
 @implementation EHApp {
     id<EHEngine> _engine;            // makes every window's page
     NSMutableDictionary *_windows;   // windowId -> EHWindow
@@ -155,7 +168,7 @@ static const NSInteger EHRoleLabelledItemTag = 0x45485200;
 #pragma mark - Command dispatch
 
 - (EHWindow *)windowForPayload:(NSDictionary *)payload {
-    return _windows[@([payload[@"windowId"] integerValue])];
+    return _windows[@(EHPayloadInteger(payload, @"windowId"))];
 }
 
 - (void)closeWindow:(EHWindow *)window {
@@ -213,13 +226,13 @@ static NSString *refusal(NSString *partition) {
 - (BOOL)askEngine:(NSString *)method payload:(NSDictionary *)payload reply:(EHReply)reply {
     id<EHEngineView> page = [[self windowForPayload:payload] page];   // nil once its window is destroyed
     if ([method isEqualToString:@"window.executeJavaScript"]) {
-        if (!page) { reply([NSNull null], payload[@"reports"] ? @"Object has been destroyed" : nil); return YES; }
+        if (!page) { reply([NSNull null], EHPayloadBool(payload, @"reports") ? @"Object has been destroyed" : nil); return YES; }
         // reports: the value is as the engine wrote it, and the app is told what went wrong. Without it our own script has
         // said so in the value (browser-window.js executeJavaScript).
-        BOOL reports = [payload[@"reports"] boolValue];
+        BOOL reports = EHPayloadBool(payload, @"reports");
         NSString *document = payload[@"documentId"];
         EHFrameRef *frame = ![document isKindOfClass:[NSString class]] || ![document length] ? nil
-            : [EHFrameRef frameWithViewId:[payload[@"windowId"] integerValue] documentId:document frameId:nil isMainFrame:YES
+            : [EHFrameRef frameWithViewId:EHPayloadInteger(payload, @"windowId") documentId:document frameId:nil isMainFrame:YES
                                       url:nil origin:nil world:EHWorldPage attributed:YES];
         [page evaluate:payload[@"script"] inFrame:frame world:EHWorldPage completion:^(EHIPCPayload *value, NSError *failure) {
             reply(value ?: [NSNull null], reports ? [failure localizedDescription] : nil);
@@ -229,16 +242,16 @@ static NSString *refusal(NSString *partition) {
     if ([method isEqualToString:@"window.findInPage"]) {
         if (!page) { reply(@{@"found": @NO}, nil); return YES; }
         [page find:payload[@"text"] ?: @""
-           options:@{@"backward": @([payload[@"backward"] boolValue]), @"matchCase": @([payload[@"matchCase"] boolValue])}
+           options:@{@"backward": @(EHPayloadBool(payload, @"backward")), @"matchCase": @(EHPayloadBool(payload, @"matchCase"))}
         completion:^(BOOL found) { reply(@{@"found": @(found)}, nil); }];
         return YES;
     }
     if ([method isEqualToString:@"window.capturePage"]) {
         if (!page) { reply(@{@"png": @""}, nil); return YES; }
         NSRect wanted = NSZeroRect;
-        if (payload[@"width"] && [payload[@"width"] doubleValue] > 0)
-            wanted = NSMakeRect([payload[@"x"] doubleValue], [payload[@"y"] doubleValue],
-                                [payload[@"width"] doubleValue], [payload[@"height"] doubleValue]);
+        if (EHPayloadDouble(payload, @"width") > 0)
+            wanted = NSMakeRect(EHPayloadDouble(payload, @"x"), EHPayloadDouble(payload, @"y"),
+                                EHPayloadDouble(payload, @"width"), EHPayloadDouble(payload, @"height"));
         NSSize size = (NSEqualRects(wanted, NSZeroRect) ? [[page view] bounds] : wanted).size;
         [page captureRect:wanted completion:^(NSBitmapImageRep *image) {
             if (!image) { reply(@{@"png": @""}, nil); return; }
@@ -257,7 +270,7 @@ static NSString *refusal(NSString *partition) {
     }
     if ([method isEqualToString:@"window.print"]) {
         if (!page) { reply([NSNull null], nil); return YES; }
-        [page printShowingPanel:![payload[@"silent"] boolValue] completion:^(BOOL printed) { reply([NSNull null], nil); }];
+        [page printShowingPanel:!EHPayloadBool(payload, @"silent") completion:^(BOOL printed) { reply([NSNull null], nil); }];
         return YES;
     }
     if ([method isEqualToString:@"session.clearCache"]) {
@@ -292,7 +305,7 @@ static NSString *refusal(NSString *partition) {
         return YES;
     }
     if ([method isEqualToString:@"download.resume"]) {
-        [self resumeDownload:@([payload[@"downloadId"] integerValue]) reply:reply];
+        [self resumeDownload:@(EHPayloadInteger(payload, @"downloadId")) reply:reply];
         return YES;
     }
     return NO;

@@ -1813,6 +1813,20 @@ static void protocol_privileges_forwarded(void) {
     [gCalls removeAllObjects];
 }
 
+static void malformed_scalar_payloads(void) {
+    // Untyped NSNull/NSDictionary/NSArray IPC fields must not raise NSInvalidArgumentException.
+    shownWindow();
+    command(@"window.executeJavaScript", @{@"windowId": [NSNull null], @"reports": @{}});
+    command(@"window.executeJavaScript", @{@"windowId": @(kWindow), @"reports": [NSNull null], @"script": @"1"});
+    command(@"window.findInPage", @{@"windowId": @(kWindow), @"text": @"x", @"backward": @[], @"matchCase": [NSNull null]});
+    command(@"window.capturePage", @{@"windowId": @(kWindow), @"x": @{}, @"y": [NSNull null], @"width": @{}, @"height": @[]});
+    command(@"window.print", @{@"windowId": @(kWindow), @"silent": @{}});
+    command(@"download.resume", @{@"downloadId": [NSNull null]});
+    if (gLate) turn();
+    CHECK([gCalls count] > 0, @"commands replied cleanly");
+    [gCalls removeAllObjects];
+}
+
 static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(reload_ignoring_cache), CASE(force_reload_item), CASE(clear_history), CASE(go_to_index), CASE(reload_renderer),
     CASE(clear_auth_cache), CASE(cookie_set), CASE(will_redirect), CASE(did_navigate), CASE(did_navigate_with_a_status), CASE(dom_ready), CASE(did_navigate_in_page), CASE(will_navigate), CASE(preload_error),
@@ -1825,6 +1839,7 @@ static const struct { const char *name; void (*run)(void); } kCases[] = {
     CASE(pause_and_resume), CASE(pause_twice), CASE(cancelled_while_pausing), CASE(no_download), CASE(paused_in_will_download), CASE(found_in_will_download),
     CASE(script_that_fails), CASE(commands_name_a_session), CASE(window_of_a_session), CASE(session_that_cannot_be_kept_apart), CASE(cookie_changes),
     CASE(protocol_privileges_forwarded),
+    CASE(malformed_scalar_payloads),
 };
 
 static void runCase(void (*run)(void)) {
