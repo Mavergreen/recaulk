@@ -280,6 +280,9 @@ Twenty-eight groups each have a root of their own, thirteen of class methods and
   `- (CGContextRef)CGContext` in a category when using the 10.9 SDK. The constructor above remains independent. The [Intel reference probe](https://github.com/Mavergreen/recaulk/actions/runs/50117254742)
   compiled with `xcrun clang -fobjc-arc accessors.m -framework Cocoa -framework CoreServices -o accessors`.
   Running `./accessors` on macOS 15.8.3 printed `bitmap=1 same=1` for a bitmap context.
+- `___recaulk_objc_activate_screen_safe_area` (AppKit) supplies `-[NSScreen safeAreaInsets]`
+  only when absent. The fallback returns zero on all four sides, so the display has no
+  hardware cutout. It leaves menu bar and Dock accounting to `visibleFrame`.
 - `___recaulk_objc_activate_text_field_factories` (AppKit) adds `NSTextField`'s
   `labelWithString:`, `wrappingLabelWithString:`, `labelWithAttributedString:` and
   `textFieldWithString:`. Labels use Mavericks' control text color. The editable
@@ -440,6 +443,8 @@ the roots itself, for example `-Wl,-u,___recaulk_objc_activate`.
 | `main` | `___recaulk_objc_activate` | `NSControl`'s `usesSingleLineMode` and `lineBreakMode`, `NSWindow`'s `titlebarAppearsTransparent` |
 | `color` | `___recaulk_objc_activate_color` | `NSColor`'s `labelColor` and `linkColor` |
 | `timer` | `___recaulk_objc_activate_timer` | `NSTimer`'s `scheduledTimerWithTimeInterval:repeats:block:` and `timerWithTimeInterval:repeats:block:` |
+| `graphics_port` | `___recaulk_objc_activate_graphics_port` | `NSGraphicsContext`’s `CGContext` |
+| `screen_safe_area` | `___recaulk_objc_activate_screen_safe_area` | `NSScreen`’s `safeAreaInsets` |
 | `graphics_context` | `___recaulk_objc_activate_graphics_context` | `NSGraphicsContext`'s `graphicsContextWithCGContext:flipped:` |
 | `viewcontroller` | `___recaulk_objc_activate_viewcontroller` | `NSViewController`'s seven lifecycle methods |
 | `view_menu` | `___recaulk_objc_activate_view_menu` | `NSView`'s `willOpenMenu:withEvent:` and `didCloseMenu:withEvent:` |
@@ -1325,6 +1330,12 @@ The file is one JSON object, schema 1:
   id), the SDK-relative `header` and its exact `sha256`, `aliases` (other SDK-relative paths that reach the
   same header, such as a framework's `Headers` link) and `replacements`, `{old, new}` pairs of literal text.
   Each `old` must occur exactly once in the header; shipyard refuses the recipe otherwise.
+
+`appkit-graphics-port-v1` and `appkit-screen-safe-area-v1` declare the gated
+`CGContext` and `safeAreaInsets` accessors. Select the corresponding groups above.
+`appkit-pasteboard-v2` adds the owner protocol to v1’s `NSPasteboardType`.
+`appkit-about-panel-v1` supplies the application icon and version option keys as
+string constants for dictionary lookup.
 
 `foundation-array-generics-v1` gives `NSArray` and `NSMutableArray` their lightweight generic
 parameters, so `NSArray<NSString *> *` compiles against the 10.9 SDK. It adds no method signatures and

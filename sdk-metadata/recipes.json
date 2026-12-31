@@ -19704,6 +19704,78 @@
           "new": "  kVK_Command                   = 0x37,\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n  kVK_RightCommand              = 0x36,"
         }
       ]
+    },
+    {
+      "id": "appkit-screen-safe-area-v1",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSScreen.h",
+      "sha256": "b35373ca965ea62df9ab3e6af4d0d26e79ea527d2fb13fd700e205f32b6b6a5b",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSScreen.h"
+      ],
+      "replacements": [
+        {
+          "old": "@interface NSScreen : NSObject {",
+          "new": "#ifndef __RECAULK_OBJC_GATE_screen_safe_area\n#if !defined(RECAULK_OBJC_PROVIDER_screen_safe_area) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_screen_safe_area __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_screen_safe_area and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_screen_safe_area\")))\n#else\n#define __RECAULK_OBJC_GATE_screen_safe_area\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_screen_safe_area) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_screen_safe_area) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_screen_safe_area\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_screen_safe_area(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_screen_safe_area)(void) __attribute__((used)) = __recaulk_objc_activate_screen_safe_area;\n#endif\n@interface NSScreen : NSObject {"
+        },
+        {
+          "old": "- (NSRect)visibleFrame;",
+          "new": "- (NSRect)visibleFrame;\n@property (readonly) NSEdgeInsets safeAreaInsets __RECAULK_OBJC_GATE_screen_safe_area;"
+        },
+        {
+          "old": "#import <AppKit/NSGraphics.h>",
+          "new": "#import <AppKit/NSGraphics.h>\n#import <AppKit/NSLayoutConstraint.h>"
+        }
+      ]
+    },
+    {
+      "id": "appkit-graphics-port-v1",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSGraphicsContext.h",
+      "sha256": "8a7c4c0a1fd5a1e97fa5c6684468fcc64e1f37cbc6d36ac0b0ced74608263b98",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSGraphicsContext.h"
+      ],
+      "replacements": [
+        {
+          "old": "@interface NSGraphicsContext : NSObject {",
+          "new": "#ifndef __RECAULK_OBJC_GATE_graphics_port\n#if !defined(RECAULK_OBJC_PROVIDER_graphics_port) && !defined(RECAULK_OBJC_PROVIDERS)\n#define __RECAULK_OBJC_GATE_graphics_port __attribute__((unavailable( \\\n  \"Recaulk provides this on 10.9 in librecaulk-objc.a: define RECAULK_OBJC_PROVIDER_graphics_port and link \" \\\n  \"librecaulk-objc.a with -Wl,-u,___recaulk_objc_activate_graphics_port\")))\n#else\n#define __RECAULK_OBJC_GATE_graphics_port\n#endif\n#endif\n#if (defined(RECAULK_OBJC_PROVIDER_graphics_port) || defined(RECAULK_OBJC_PROVIDERS)) && !defined(__RECAULK_OBJC_ROOT_graphics_port) && !defined(__swift__)\n#define __RECAULK_OBJC_ROOT_graphics_port\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern void __recaulk_objc_activate_graphics_port(void);\n#ifdef __cplusplus\n}\n#endif\nstatic void (*const __recaulk_objc_root_graphics_port)(void) __attribute__((used)) = __recaulk_objc_activate_graphics_port;\n#endif\n@interface NSGraphicsContext : NSObject {"
+        },
+        {
+          "old": "- (void *)graphicsPort NS_RETURNS_INNER_POINTER;",
+          "new": "- (void *)graphicsPort NS_RETURNS_INNER_POINTER;\n@property (readonly) CGContextRef CGContext NS_RETURNS_INNER_POINTER __RECAULK_OBJC_GATE_graphics_port;"
+        }
+      ]
+    },
+    {
+      "id": "appkit-about-panel-v1",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSApplication.h",
+      "sha256": "a08087c72b60dc73b137f7a4a6c269815c81fef7de007386d1fd5ce43ce79767",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSApplication.h"
+      ],
+      "replacements": [
+        {
+          "old": "@interface NSApplication : NSResponder <NSUserInterfaceValidations>",
+          "new": "static NSString *const NSAboutPanelOptionApplicationIcon = @\"ApplicationIcon\";\nstatic NSString *const NSAboutPanelOptionApplicationVersion = @\"ApplicationVersion\";\n@interface NSApplication : NSResponder <NSUserInterfaceValidations>"
+        }
+      ]
+    },
+    {
+      "id": "appkit-pasteboard-v2",
+      "header": "System/Library/Frameworks/AppKit.framework/Versions/C/Headers/NSPasteboard.h",
+      "sha256": "92ba9104d24dc4f3d62172154aee2c0395793e05d11eb51a073d217b1315aa85",
+      "aliases": [
+        "System/Library/Frameworks/AppKit.framework/Headers/NSPasteboard.h"
+      ],
+      "replacements": [
+        {
+          "old": "@class NSArray, NSData, NSFileWrapper, NSMutableDictionary;",
+          "new": "@class NSArray, NSData, NSFileWrapper, NSMutableDictionary;\n/* Recaulk: declared from a later SDK so newer sources compile against 10.9. */\n/* Later SDKs' NSPasteboardType (MacOSX11.3.sdk NSPasteboard.h): the type names are NSStrings. */\n#ifndef NS_TYPED_EXTENSIBLE_ENUM\n#if __has_attribute(swift_wrapper)\n#define NS_TYPED_EXTENSIBLE_ENUM __attribute__((swift_wrapper(struct)))\n#else\n#define NS_TYPED_EXTENSIBLE_ENUM\n#endif\n#endif\n#ifndef __RECAULK_TYPEDEF_NSPasteboardType\n#define __RECAULK_TYPEDEF_NSPasteboardType 1\ntypedef NSString *NSPasteboardType NS_TYPED_EXTENSIBLE_ENUM;\n#endif"
+        },
+        {
+          "old": "@interface NSObject(NSPasteboardOwner)",
+          "new": "@protocol NSPasteboardTypeOwner <NSObject>\n- (void)pasteboard:(NSPasteboard *)sender provideDataForType:(NSPasteboardType)type;\n@optional\n- (void)pasteboardChangedOwner:(NSPasteboard *)sender;\n@end\n@interface NSObject(NSPasteboardOwner)"
+        }
+      ]
     }
   ]
 }

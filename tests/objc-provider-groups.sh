@@ -69,7 +69,7 @@ for sel in scheduledTimerWithTimeInterval:repeats:block: timerWithTimeInterval:r
   labelWithString: wrappingLabelWithString: labelWithAttributedString: textFieldWithString: \
   buttonWithTitle:target:action: buttonWithImage:target:action: buttonWithTitle:image:target:action: checkboxWithTitle:target:action: radioButtonWithTitle:target:action: \
   imageViewWithImage: \
-  graphicsContextWithCGContext:flipped: CGContext setAccessibilityLabel: accessibilityLabel setAccessibilityRole: \
+  graphicsContextWithCGContext:flipped: CGContext safeAreaInsets setAccessibilityLabel: accessibilityLabel setAccessibilityRole: \
   accessibilityRole setAccessibilityChildren: accessibilityChildren setAccessibilitySelectedTextRange: \
   accessibilitySelectedTextRange accessibilityFrame willOpenMenu:withEvent: didCloseMenu:withEvent: \
   viewDidLoad viewWillAppear viewDidAppear viewWillDisappear viewDidDisappear viewWillLayout viewDidLayout button \

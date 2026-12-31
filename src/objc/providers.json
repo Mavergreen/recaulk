@@ -372,6 +372,24 @@
       ]
     },
     {
+      "provider_id": "recaulk.nsscreen.safe-area.v1",
+      "class": "NSScreen",
+      "guard": "absent-only",
+      "activation_root": "__recaulk_objc_activate_screen_safe_area",
+      "required_frameworks": [
+        "AppKit"
+      ],
+      "framework_policy": "strong-linked-before-root",
+      "methods": [
+        {
+          "kind": "-",
+          "selector": "safeAreaInsets",
+          "encoding": "{?=dddd}16@0:8",
+          "implementation_symbol": "__recaulk_objc_screen_safe_area"
+        }
+      ]
+    },
+    {
       "provider_id": "recaulk.nstextfield.factories.v1",
       "class": "NSTextField",
       "guard": "absent-only",

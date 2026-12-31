@@ -110,6 +110,8 @@ NSGraphicsContext *__recaulk_objc_graphics_context_with_cgcontext(Class, SEL, CG
 void __recaulk_objc_activate_graphics_context(void);
 CGContextRef __recaulk_objc_graphics_port(NSGraphicsContext *, SEL);
 void __recaulk_objc_activate_graphics_port(void);
+NSEdgeInsets __recaulk_objc_screen_safe_area(NSScreen *, SEL);
+void __recaulk_objc_activate_screen_safe_area(void);
 NSTextField *__recaulk_objc_text_field_label(Class, SEL, NSString *);
 NSTextField *__recaulk_objc_text_field_wrapping_label(Class, SEL, NSString *);
 NSTextField *__recaulk_objc_text_field_attributed_label(Class, SEL, NSAttributedString *);
