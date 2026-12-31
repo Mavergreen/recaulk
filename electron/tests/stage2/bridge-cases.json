@@ -53,5 +53,6 @@
   "css_before_a_doctype",
   "pasted_files_are_noted",
   "menu_pasted_files_are_noted",
-  "closed_views"
+  "closed_views",
+  "custom_scheme_privileges"
 ]

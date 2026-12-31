@@ -1509,6 +1509,60 @@ static void file_page_fetches_a_file(void) {
     [view close];
 }
 
+@interface SchemeEars : Ears <EHEngineDelegate>
+@end
+@implementation SchemeEars
+- (void)engine:(id<EHEngine>)engine startedSchemeRequest:(NSDictionary *)request {
+    NSString *url = request[@"url"] ?: @"";
+    BOOL isJSON = [url hasSuffix:@"/data.json"];
+    NSData *body = [(isJSON ? @"{\"ok\":true}" : @"<!doctype html><title>awk17</title><body>ok</body>") dataUsingEncoding:NSUTF8StringEncoding];
+    [engine completeSchemeRequest:request[@"requestId"] with:@{
+        @"statusCode": @200,
+        @"mimeType": isJSON ? @"application/json" : @"text/html",
+        @"data": [body base64EncodedStringWithOptions:0],
+    }];
+}
+- (void)engine:(id<EHEngine>)engine startedDownload:(id<EHEngineDownload>)download inView:(id<EHEngineView>)view {}
+@end
+
+static void custom_scheme_privileges(void) {
+    id<EHEngineDataStore> store = [gEngine dataStoreForPartition:nil];
+    NSSet *onlyStandard = [NSSet setWithObject:@"standard"];
+    NSSet *withSW = [NSSet setWithObjects:@"allowServiceWorkers", @"corsEnabled", @"secure", @"standard", @"supportFetchAPI", nil];
+    NSSet *withCSP = [NSSet setWithObjects:@"bypassCSP", @"corsEnabled", @"secure", @"standard", @"supportFetchAPI", nil];
+    NSSet *wkDefault = [NSSet setWithObjects:@"corsEnabled", @"secure", @"standard", @"supportFetchAPI", nil];
+    CHECK(![store registerScheme:@"awk17" privileges:onlyStandard] && ![store handlesScheme:@"awk17"], @"standard alone");
+    CHECK(![store registerScheme:@"awk17" privileges:withSW] && ![store handlesScheme:@"awk17"], @"AWK-20");
+    CHECK(![store registerScheme:@"awk17" privileges:withCSP] && ![store handlesScheme:@"awk17"], @"bypassCSP");
+    CHECK([store registerScheme:@"awk17" privileges:wkDefault] && [store handlesScheme:@"awk17"], @"AWK-19");
+
+    SchemeEars *host = [[[SchemeEars alloc] init] autorelease];
+    id<EHEngineDelegate> prevDelegate = [gEngine delegate];
+    [gEngine setDelegate:host];
+    id<EHEngineView> view = viewOf(host, 1, @"");
+    show(host, view, @"awk17://bundle/page.html");
+    NSDictionary *checked = evaluated(view, EHWorldPage,
+        @"(async () => {"
+        "const r = { origin: self.origin, secure: self.isSecureContext };"
+        "try { r.fetch = (await (await fetch('awk17://bundle/data.json')).json()).ok === true ? 'ok' : 'bad'; } catch (e) { r.fetch = 'err'; }"
+        "try { localStorage.setItem('k', 'v'); r.ls = localStorage.getItem('k'); } catch (e) { r.ls = 'err'; }"
+        "try { document.cookie = 'c=1; Path=/'; r.cookie = document.cookie; } catch (e) { r.cookie = 'err'; }"
+        "try { await navigator.serviceWorker.register('/sw.js'); r.sw = 'ok'; } catch (e) { r.sw = e.name; }"
+        "return JSON.stringify(r);"
+        "})()");
+    NSDictionary *got = parsed(checked[@"v"]);
+    CHECK([got[@"origin"] isEqual:@"awk17://bundle"], @"%@", checked);
+    CHECK([got[@"secure"] isEqual:@YES], @"%@", checked);
+    CHECK([got[@"fetch"] isEqual:@"ok"], @"%@", checked);
+    CHECK([got[@"ls"] isEqual:@"v"], @"%@", checked);
+    CHECK([got[@"cookie"] isEqual:@""], @"AWK-01: %@", checked);
+    CHECK([got[@"sw"] isEqual:@"TypeError"], @"AWK-20: %@", checked);
+    [view close];
+    [gEngine setDelegate:prevDelegate];
+    [store unregisterScheme:@"awk17"];
+    CHECK(![store handlesScheme:@"awk17"]);
+}
+
 // spec: electron/tests/js/worlds-env.js scriptText -- run here, for the very arguments that the engine gave
 static void joined_text(void) {
     Ears *host = ears();
@@ -1825,7 +1879,7 @@ static const EHCase kCases[] = {
     CASE(shown_while_another_loads), CASE(quick_navigations), CASE(hostile_pages), CASE(shift_jis), CASE(lone_surrogate), CASE(eight_mebibytes), CASE(app_decides_if_it_stays), CASE(app_hears_first_of_the_page), CASE(app_answers_too_late), CASE(app_is_asked_once_for_all_frames), CASE(sync_in_pagehide), CASE(sync_in_beforeunload),
     CASE(page_may_stay_open), CASE(page_may_refuse_to_go), CASE(frame_may_refuse_to_go), CASE(leaves_when_asked), CASE(stuck_page_still_leaves), CASE(page_prompt_is_not_ours), CASE(back_to_a_kept_page), CASE(page_process_told_dead), CASE(page_process_dies), CASE(a_thousand_in_order),
     CASE(evaluate_values), CASE(evaluate_under_a_policy), CASE(file_page_shows_files), CASE(file_page_fetches_a_file), CASE(joined_text), CASE(what_a_preload_is_told),
-    CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(webview_attach_refused), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted), CASE(menu_pasted_files_are_noted), CASE(closed_views),
+    CASE(failing_preload), CASE(zoom_messages), CASE(unavailable_is_noted_once), CASE(webview_attach_refused), CASE(private_world_beats), CASE(css_before_a_doctype), CASE(pasted_files_are_noted), CASE(menu_pasted_files_are_noted), CASE(closed_views), CASE(custom_scheme_privileges),
 };
 id<EHEngine> makeTestEngine(void) { return wkTestEngine(); }
 
