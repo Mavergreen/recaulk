@@ -374,7 +374,9 @@ static NSDictionary *refusedBecause(NSString *why) { return @{@"refused": why}; 
     NSString *partition = preferences[@"partition"];
     if (![partition isKindOfClass:[NSString class]]) return refusedBecause([NSString stringWithFormat:@"This %@'s session can't be read", kind]);
 
-    EHWindow *window = [[[EHWindow alloc] initWithId:[windowId integerValue] options:payload[@"options"] ?: @{} preferences:preferences
+    id rawOptions = payload[@"options"];
+    NSDictionary *options = [rawOptions isKindOfClass:[NSDictionary class]] ? rawOptions : @{};
+    EHWindow *window = [[[EHWindow alloc] initWithId:[windowId integerValue] options:options preferences:preferences
                                            userAgent:_userAgent mainProcess:_mainProcess engine:_engine] autorelease];
     if (!window) return refusedBecause([self storeOf:partition] ? [NSString stringWithFormat:@"This %@ can't be made", kind] : refusal(partition));
     [window setAccepted:accepted];
@@ -1208,13 +1210,14 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         if ([rawTexts isKindOfClass:[NSArray class]]) {
             NSArray *texts = rawTexts;
             for (NSString *text in texts) {
-                [items addObject:text];
+                if ([text isKindOfClass:[NSString class]]) [items addObject:text];
             }
         }
         id rawURLs = payload[@"urls"];
         if ([rawURLs isKindOfClass:[NSArray class]]) {
             NSArray *urls = rawURLs;
             for (NSString *url in urls) {
+                if (![url isKindOfClass:[NSString class]]) continue;
                 NSURL *parsed = [NSURL URLWithString:url];
                 if (parsed) [items addObject:parsed];
             }
@@ -1223,6 +1226,7 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
         if ([rawFilePaths isKindOfClass:[NSArray class]]) {
             NSArray *filePaths = rawFilePaths;
             for (NSString *file in filePaths) {
+                if (![file isKindOfClass:[NSString class]]) continue;
                 [items addObject:[NSURL fileURLWithPath:file]];
             }
         }
@@ -1684,7 +1688,8 @@ static BOOL sameChildPartition(id wanted, NSString *partition) {
             NSString *title = nil;
             if ([rawFirst isKindOfClass:[NSDictionary class]]) {
                 NSDictionary *first = rawFirst;
-                title = first[@"text"];
+                id rawTitle = first[@"text"];
+                if ([rawTitle isKindOfClass:[NSString class]]) title = rawTitle;
             }
             [note setHasActionButton:YES];
             [note setActionButtonTitle:title ?: @"Show"];
@@ -2247,6 +2252,7 @@ static OSStatus EHHotKeyHandler(EventHandlerCallRef caller, EventRef event, void
             if (![rawExtensions isKindOfClass:[NSArray class]]) continue;
             NSArray *filterExtensions = rawExtensions;
             for (NSString *extension in filterExtensions) {
+                if (![extension isKindOfClass:[NSString class]]) continue;
                 if ([extension isEqualToString:@"*"]) return;
                 if (![extensions containsObject:extension]) [extensions addObject:extension];
             }
