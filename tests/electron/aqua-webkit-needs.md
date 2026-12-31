@@ -15,7 +15,9 @@ upstream fix lands.
 
 ### AWK-01 — `document.cookie` and `Set-Cookie` on custom URL schemes (P6)
 
-- **Status:** Open (blocks Task 17 / custom schemes such as `paseo:`).
+- **Status:** Declared deviation approved — Option 2 (2026-12-31).
+  Unblocks Task 17 for non-cookie custom-scheme privileges once each
+  privilege's security boundary is verified.
 - **Upstream change needed:** Allow registered custom URL schemes
   (configured via `setURLSchemeHandler:forURLScheme:` /
   `_registerURLSchemeAsSecure:` or an explicit opt-in) to read and
@@ -32,9 +34,12 @@ upstream fix lands.
   still read `""`. `_setShouldRelaxThirdPartyCookieBlocking:` raised
   `NSObjectNotAvailableException` (Safari-only). Control
   `http://127.0.0.1` read `hdr=1; js=1; nat=1`.
-- **Current workaround / deviation:** Scheme privileges stay refused
-  until either a declared loopback `http://127.0.0.1:<port>` origin
-  mapping or a declared "no `document.cookie`" deviation is enabled.
+- **Current workaround / deviation:** Serve registered custom schemes
+  directly through `WKURLSchemeHandler` (`EHWKSchemes.m`), preserving
+  `<scheme>://<host>` and relaunch persistence, and declare
+  `document.cookie` / `Set-Cookie` as `partial` (`unavailable`).
+  Apps requiring custom-scheme cookies remain flagged/refused until
+  upstream lands.
 - **Removal trigger:** A published Aqua WebKit build where
   `document.cookie` and `Set-Cookie` round-trip on `eapp://bundle.test`
   with the P6 probe passing alongside `http://127.0.0.1`.
