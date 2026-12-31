@@ -89,6 +89,13 @@ static NSError *failure(NSInteger code, NSString *description) {
         if (error) *error = failure(errno, @"socketpair failed");
         return -1;
     }
+    // Enlarge both ends best-effort to cut backpressure round-trips on 10.9 (default 8 KiB).
+    // Correctness holds at any buffer size via channel.js outQueue and EHChannel.m poll().
+    int bufSize = 262144;
+    for (int i = 0; i < 2; i++) {
+        (void)setsockopt(sockets[i], SOL_SOCKET, SO_SNDBUF, &bufSize, sizeof(bufSize));
+        (void)setsockopt(sockets[i], SOL_SOCKET, SO_RCVBUF, &bufSize, sizeof(bufSize));
+    }
 
     posix_spawn_file_actions_t fileActions;
     posix_spawn_file_actions_init(&fileActions);

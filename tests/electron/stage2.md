@@ -1489,3 +1489,28 @@ follow-up 10.9.5 probe tested `navigator.serviceWorker.register('/sw.js')`:
 be called with a script URL whose protocol is either HTTP or HTTPS`
 (AWK-20), while the `http://127.0.0.1` control registered cleanly.
 `document.cookie` / `Set-Cookie` remains `partial` (AWK-01).
+
+### Task 8B IPC backpressure measurements on 2026-12-31
+
+On macOS 10.9.5, a default `AF_UNIX` `SOCK_STREAM` `socketpair` has
+`SO_SNDBUF = 8192` and `SO_RCVBUF = 8192`. Before `db8e42b`, sending a
+64 KiB `window.send` followed immediately by `callSync('window.state')`
+in `channel.js` stalled even against an immediate 0 ms reader (`1502 ms`
+wall, `1505 ms` CPU, `65658` bytes stuck in `socket.writableLength`).
+
+After `db8e42b` (`channel.js` FIFO `outQueue` via direct `fs.writeSync` +
+`Atomics.wait`, `EHChannel.m` `poll()` on `EAGAIN` with atomic `_running`
+and `offset == 0` truncation guard) and `f1c6bd8` (event-driven window
+lifecycle state eliminating `callSync('window.state')` polling), a
+1 MiB `window.send` followed by `callSync` against a 100 ms paused
+reader completed identically across all socket buffer sizes:
+
+| Buffer setting | Actual `SNDBUF`/`RCVBUF` | Drained | Order | Wall | CPU | Pending |
+| --- | --- | --- | --- | --- | --- | --- |
+| Small 4 KiB | `4096` / `4096` | `1048714` B | `[1, 2]` | `339 ms` | `41 ms` | `0` |
+| Default 8 KiB | `8192` / `8192` | `1048714` B | `[1, 2]` | `255 ms` | `28 ms` | `0` |
+| Enlarged 256 KiB | `262144` / `262144` | `1048714` B | `[1, 2]` | `113 ms` | `14 ms` | `0` |
+
+`EHChildMainProcess.m` raises both ends of its `AF_UNIX` `socketpair` to
+256 KiB best-effort while correctness holds at any buffer size. Converted
+app fixture verification under Drydock piece 6 remains separate.
